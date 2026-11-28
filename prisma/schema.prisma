@@ -1,0 +1,147 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Restaurant {
+  id              String       @id @default(uuid())
+  name            String
+  legalEntityName String
+  tagline         String?
+  foodType        String       @default("VEG_NON_VEG") // "VEG_NON_VEG", "PURE_VEG", "PURE_NON_VEG"
+  logoUrl         String?
+  address         String
+  gstin           String
+  fssaiLicense    String
+  upiVpa          String
+  upiPayeeName    String
+  gstRatePercent  Float        @default(5.0)
+  currency        String       @default("INR")
+  tables          Table[]
+  categories      Category[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model Table {
+  id           String      @id @default(uuid())
+  tableNumber  String      // "T-01", "T-02", "T-04"
+  capacity     Int         @default(4)
+  qrSecretKey  String      @default(uuid())
+  isActive     Boolean     @default(true)
+  restaurantId String
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  sessions     Session[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+}
+
+model Session {
+  id                  String    @id @default(uuid())
+  tableId             String
+  table               Table     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  status              String    @default("ACTIVE") // ACTIVE, BILLING, CLOSED
+  sessionToken        String    @unique
+  partySize           Int?      // Total guests (e.g. 4)
+  vegCount            Int?      // Vegetarian count (e.g. 2)
+  nonVegCount         Int?      // Non-Vegetarian count (e.g. 2)
+  onboardingCompleted Boolean   @default(false)
+  orders              Order[]
+  bills               Bill[]
+  createdAt           DateTime  @default(now())
+  closedAt            DateTime?
+}
+
+model Category {
+  id           String       @id @default(uuid())
+  name         String
+  cuisine      String       // COASTAL, PUNJABI, TANDOORI, CHINESE, BREADS_RICE, BEVERAGES, DESSERTS
+  displayOrder Int          @default(0)
+  restaurantId String
+  restaurant   Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  items        MenuItem[]
+}
+
+model MenuItem {
+  id             String          @id @default(uuid())
+  name           String
+  description    String
+  dietary        String          // VEG, NON_VEG, SEAFOOD, EGG, VEGAN
+  spiciness      String          @default("MEDIUM") // MILD, MEDIUM, SPICY, EXTRA_SPICY
+  cuisine        String          // COASTAL, PUNJABI, TANDOORI, CHINESE, BREADS_RICE, BEVERAGES, DESSERTS
+  categoryId     String
+  category       Category        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  imageUrl       String?
+  tags           String          // comma-separated tags e.g. "crispy,seafood,starter"
+  isAvailable    Boolean         @default(true)
+  stockQuantity  Int             @default(50) // Coke = 0 for out-of-stock demo
+  suggestedAlts  String?         // Comma-separated recommended dish names when out-of-stock
+  variants       PortionVariant[]
+  orderItems     OrderItem[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model PortionVariant {
+  id           String      @id @default(uuid())
+  menuItemId   String
+  menuItem     MenuItem    @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  variantName  String      // "Half", "Full", "Regular", "Single (1 pc)", "Double (2 pcs)", "Can (330ml)"
+  volumeMl     Int?        // Volume in ml e.g. 330, 400, 750, 1000
+  sizeCategory String?     // "SMALL", "REGULAR", "LARGE", "CAN", "BOTTLE"
+  price        Float
+  servesMin    Int         @default(1)
+  servesMax    Int         @default(2)
+  calories     Int?
+  stockCount   Int         @default(50)
+  orderItems   OrderItem[]
+}
+
+model Order {
+  id          String       @id @default(uuid())
+  sessionId   String
+  session     Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  orderSeq    Int          @default(1)
+  status      String       @default("PLACED") // PLACED, PREPARING, SERVING_NOW, SERVED, CANCELLED
+  items       OrderItem[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model OrderItem {
+  id               String          @id @default(uuid())
+  orderId          String
+  order            Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId       String
+  menuItem         MenuItem        @relation(fields: [menuItemId], references: [id])
+  portionVariantId String
+  portionVariant   PortionVariant  @relation(fields: [portionVariantId], references: [id])
+  quantity         Int             @default(1)
+  unitPrice        Float
+  totalPrice       Float
+  customNotes      String?         // "less spicy", "no ice", "extra crispy"
+  status           String          @default("PLACED") // PLACED, PREPARING, SERVING_NOW, SERVED
+  servedAt         DateTime?
+  createdAt        DateTime        @default(now())
+}
+
+model Bill {
+  id               String       @id @default(uuid())
+  invoiceNumber    String       @unique // "INV-20261128-0001"
+  sessionId        String
+  session          Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  subTotal         Float
+  cgstAmount       Float        // 2.5%
+  sgstAmount       Float        // 2.5%
+  totalAmount      Float
+  paymentStatus    String       @default("UNPAID") // UNPAID, PAID
+  paymentMethod    String?      // UPI, CASH, CARD
+  upiTransactionId String?
+  invoiceSnapshot  String       // JSON string snapshot of order and tax items
+  paidAt           DateTime?
+  createdAt        DateTime     @default(now())
+}

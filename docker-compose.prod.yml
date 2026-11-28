@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: spice_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-spice_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spice_secret_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-spice_harbor_prod}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-spice_admin} -d ${POSTGRES_DB:-spice_harbor_prod}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: spice_web
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-spice_admin}:${POSTGRES_PASSWORD:-spice_secret_pass}@postgres:5432/${POSTGRES_DB:-spice_harbor_prod}
+      QR_HMAC_SECRET: ${QR_HMAC_SECRET:-prod-secret-change-me}
+      STAFF_PIN: ${STAFF_PIN:-1234}
+      LIVEKIT_URL: ${LIVEKIT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+    ports:
+      - "3000:3000"
+
+  agent_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: spice_agent_worker
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-spice_admin}:${POSTGRES_PASSWORD:-spice_secret_pass}@postgres:5432/${POSTGRES_DB:-spice_harbor_prod}
+      LIVEKIT_URL: ${LIVEKIT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY}
+      CARTESIA_API_KEY: ${CARTESIA_API_KEY}
+
+volumes:
+  postgres_data:
