@@ -312,7 +312,8 @@ function TableOrderingContent() {
     } catch {}
 
     const textToSubmit = accumulatedSpeechRef.current.trim();
-    if (textToSubmit.length > 0) {
+    // Ignore accidental clicks, stray audio pops, or pure punctuation
+    if (textToSubmit.length >= 2 && !/^[.,?!]+$/.test(textToSubmit)) {
       accumulatedSpeechRef.current = "";
       handleSendMessage(textToSubmit);
     } else {
