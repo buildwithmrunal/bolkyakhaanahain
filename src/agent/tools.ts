@@ -298,13 +298,23 @@ export async function handleQueryMenu(
   };
 }
 
+export interface CartItemInput {
+  dishName: string;
+  variantName?: string;
+  volumeMl?: number;
+  quantity?: number;
+  chefNotes?: string;
+  customNotes?: string;
+}
+
 /**
- * 4. Add to Cart with Chef Kitchen Note Synthesis & Semantic Beverage Sizing
+ * 4. Add to Cart with Batch Multi-Item Support, Chef Kitchen Note Synthesis & Semantic Beverage Sizing
  */
 export async function handleAddToCart(
   ctx: AgentContext,
   params: {
-    dishName: string;
+    items?: CartItemInput[];
+    dishName?: string;
     variantName?: string;
     volumeMl?: number;
     quantity?: number;
@@ -312,111 +322,144 @@ export async function handleAddToCart(
     customNotes?: string;
   }
 ) {
-  const { dishName, variantName, volumeMl, quantity = 1, chefNotes, customNotes } = params;
-  const finalChefNote = chefNotes || customNotes || null;
+  const itemsToAdd: CartItemInput[] = [];
+
+  if (params.items && Array.isArray(params.items) && params.items.length > 0) {
+    itemsToAdd.push(...params.items);
+  } else if (params.dishName) {
+    itemsToAdd.push({
+      dishName: params.dishName,
+      variantName: params.variantName,
+      volumeMl: params.volumeMl,
+      quantity: params.quantity ?? 1,
+      chefNotes: params.chefNotes,
+      customNotes: params.customNotes,
+    });
+  }
+
+  if (itemsToAdd.length === 0) {
+    return {
+      success: false,
+      message: "No items provided to add to cart.",
+    };
+  }
 
   const allDishes = await prisma.menuItem.findMany({
     include: { variants: true, category: true },
   });
 
-  const matchedDish = allDishes.find((d) => matchMenuItem(d, dishName));
+  const addedItems: any[] = [];
+  const outOfStockItems: string[] = [];
+  const notFoundItems: string[] = [];
+  const suggestedAlternatives: any[] = [];
 
-  if (!matchedDish) {
-    return {
-      success: false,
-      notFound: true,
-      message: `"${dishName}" is not on our menu. Would you like to check our available dishes?`,
+  for (const item of itemsToAdd) {
+    const rawDishName = item.dishName;
+    const matchedDish = allDishes.find((d) => matchMenuItem(d, rawDishName));
+
+    if (!matchedDish) {
+      notFoundItems.push(rawDishName);
+      continue;
+    }
+
+    const qty = item.quantity && item.quantity > 0 ? item.quantity : 1;
+
+    // Stock verification
+    if (!matchedDish.isAvailable || matchedDish.stockQuantity < qty) {
+      outOfStockItems.push(matchedDish.name);
+      const alternatives = allDishes
+        .filter(
+          (d) =>
+            d.categoryId === matchedDish.categoryId &&
+            d.id !== matchedDish.id &&
+            d.isAvailable &&
+            d.stockQuantity > 0
+        )
+        .slice(0, 3)
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          dietary: a.dietary,
+          variants: a.variants.map((v) => ({ name: v.variantName, price: v.price })),
+        }));
+      suggestedAlternatives.push(...alternatives);
+      continue;
+    }
+
+    // Semantic Volume & Variant Resolution
+    let selectedVariant = matchedDish.variants[0];
+
+    if (item.variantName) {
+      const vLower = item.variantName.toLowerCase();
+      // Check for volume/size keywords
+      if (vLower.includes("small") || vLower.includes("can") || vLower === "330" || vLower === "330ml") {
+        const smallV = matchedDish.variants.find(
+          (v) => v.sizeCategory === "SMALL" || (v.volumeMl && v.volumeMl <= 400) || v.variantName.toLowerCase().includes("can")
+        );
+        if (smallV) selectedVariant = smallV;
+      } else if (vLower.includes("large") || vLower.includes("big") || vLower.includes("bottle") || vLower === "750" || vLower === "1000") {
+        const largeV = matchedDish.variants.find(
+          (v) => v.sizeCategory === "LARGE" || (v.volumeMl && v.volumeMl >= 750) || v.variantName.toLowerCase().includes("bottle")
+        );
+        if (largeV) selectedVariant = largeV;
+      } else {
+        const exactV = matchedDish.variants.find((v) => v.variantName.toLowerCase().includes(vLower));
+        if (exactV) selectedVariant = exactV;
+      }
+    } else if (item.volumeMl) {
+      const matchByMl = matchedDish.variants.find((v) => v.volumeMl === item.volumeMl);
+      if (matchByMl) selectedVariant = matchByMl;
+    }
+
+    const finalChefNote = item.chefNotes || item.customNotes || null;
+
+    const cartItem = {
+      menuItemId: matchedDish.id,
+      dishName: matchedDish.name,
+      portionVariantId: selectedVariant.id,
+      variantName: selectedVariant.variantName,
+      unitPrice: selectedVariant.price,
+      quantity: qty,
+      totalPrice: selectedVariant.price * qty,
+      customNotes: finalChefNote,
+      dietary: matchedDish.dietary,
     };
-  }
-
-  // Stock verification
-  if (!matchedDish.isAvailable || matchedDish.stockQuantity < quantity) {
-    const alternatives = allDishes
-      .filter(
-        (d) =>
-          d.categoryId === matchedDish.categoryId &&
-          d.id !== matchedDish.id &&
-          d.isAvailable &&
-          d.stockQuantity > 0
-      )
-      .slice(0, 3)
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        dietary: a.dietary,
-        variants: a.variants.map((v) => ({ name: v.variantName, price: v.price })),
-      }));
 
     if (ctx.publishData) {
       await ctx.publishData({
-        type: "OUT_OF_STOCK_ALERT",
-        requestedItem: matchedDish.name,
-        alternatives,
+        type: "CART_ITEM_ADDED",
+        item: cartItem,
       });
     }
 
-    return {
-      success: false,
-      outOfStock: true,
-      itemName: matchedDish.name,
-      availableStock: matchedDish.stockQuantity,
-      suggestedAlternatives: alternatives.map((a) => a.name),
-    };
+    addedItems.push(cartItem);
   }
 
-  // Semantic Volume & Variant Resolution
-  let selectedVariant = matchedDish.variants[0];
-
-  if (variantName) {
-    const vLower = variantName.toLowerCase();
-    // Check for volume/size keywords
-    if (vLower.includes("small") || vLower.includes("can") || vLower === "330" || vLower === "330ml") {
-      const smallV = matchedDish.variants.find(
-        (v) => v.sizeCategory === "SMALL" || (v.volumeMl && v.volumeMl <= 400) || v.variantName.toLowerCase().includes("can")
-      );
-      if (smallV) selectedVariant = smallV;
-    } else if (vLower.includes("large") || vLower.includes("big") || vLower.includes("bottle") || vLower === "750" || vLower === "1000") {
-      const largeV = matchedDish.variants.find(
-        (v) => v.sizeCategory === "LARGE" || (v.volumeMl && v.volumeMl >= 750) || v.variantName.toLowerCase().includes("bottle")
-      );
-      if (largeV) selectedVariant = largeV;
-    } else {
-      const exactV = matchedDish.variants.find((v) => v.variantName.toLowerCase().includes(vLower));
-      if (exactV) selectedVariant = exactV;
-    }
-  } else if (volumeMl) {
-    const matchByMl = matchedDish.variants.find((v) => v.volumeMl === volumeMl);
-    if (matchByMl) selectedVariant = matchByMl;
-  }
-
-  const singleVariantOnly = matchedDish.variants.length === 1;
-
-  const cartItem = {
-    menuItemId: matchedDish.id,
-    dishName: matchedDish.name,
-    portionVariantId: selectedVariant.id,
-    variantName: selectedVariant.variantName,
-    unitPrice: selectedVariant.price,
-    quantity,
-    totalPrice: selectedVariant.price * quantity,
-    customNotes: finalChefNote,
-    dietary: matchedDish.dietary,
-  };
-
-  if (ctx.publishData) {
+  // Handle out of stock alerts if needed
+  if (outOfStockItems.length > 0 && ctx.publishData) {
     await ctx.publishData({
-      type: "CART_ITEM_ADDED",
-      item: cartItem,
+      type: "OUT_OF_STOCK_ALERT",
+      requestedItem: outOfStockItems.join(", "),
+      alternatives: suggestedAlternatives.slice(0, 3),
     });
   }
 
+  const success = addedItems.length > 0;
+
   return {
-    success: true,
-    addedItem: cartItem,
-    singleVariantOnly,
-    variantSelected: selectedVariant.variantName,
-    chefNoteRecorded: finalChefNote,
-    message: `Added ${quantity}x ${selectedVariant.variantName} ${matchedDish.name}.${finalChefNote ? ` Kitchen note: [${finalChefNote}]` : ""}`,
+    success,
+    addedItems,
+    addedItem: addedItems[0] || null, // backward compatibility
+    outOfStock: outOfStockItems.length > 0,
+    outOfStockItems,
+    notFound: notFoundItems.length > 0,
+    notFoundItems,
+    suggestedAlternatives: suggestedAlternatives.map((a) => a.name),
+    message: success
+      ? `Added ${addedItems.map((i) => `${i.quantity}x ${i.dishName}`).join(", ")}.`
+      : outOfStockItems.length > 0
+      ? `${outOfStockItems.join(", ")} is out of stock.`
+      : `Items not found on menu.`,
   };
 }
 

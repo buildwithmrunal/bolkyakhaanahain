@@ -194,17 +194,31 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "addToCart",
-      description: "MANDATORY: You must call this function whenever any food or beverage is ordered or named (e.g. 'chicken tikka masala', '1 thumbs', '2 naan'). Never pretend to add it in text without calling this function.",
+      description: "MANDATORY: Add one or multiple food dishes or beverages to the cart in a single tool call. If the customer orders multiple items in one speech (e.g. 'one chicken tikka masala, two roti and one thums up'), combine ALL of them into the 'items' array in a single tool call.",
       parameters: {
         type: "object",
         properties: {
-          dishName: { type: "string", description: "Name of dish or drink" },
+          items: {
+            type: "array",
+            description: "List of dishes or beverages ordered by the customer. Always use this array when one or more items are ordered.",
+            items: {
+              type: "object",
+              properties: {
+                dishName: { type: "string", description: "Name of dish or drink" },
+                variantName: { type: "string", description: "Half, Full, Regular, Single, Can, Bottle, Small, Large" },
+                volumeMl: { type: "number", description: "Volume in ml if specified (330, 750, 1000)" },
+                quantity: { type: "number", description: "Quantity (default 1)" },
+                chefNotes: { type: "string", description: "Standardized English kitchen notes (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
+              },
+              required: ["dishName"],
+            },
+          },
+          dishName: { type: "string", description: "Single dish name (legacy fallback)" },
           variantName: { type: "string", description: "Half, Full, Regular, Single, Can, Bottle, Small, Large" },
           volumeMl: { type: "number", description: "Volume in ml if specified (330, 750, 1000)" },
           quantity: { type: "number", description: "Quantity (default 1)" },
-          chefNotes: { type: "string", description: "Standardized English kitchen notes (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
+          chefNotes: { type: "string", description: "Standardized English kitchen notes" },
         },
-        required: ["dishName"],
       },
     },
   },
@@ -239,6 +253,47 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     },
   },
 ];
+
+/**
+ * Fast-path ultra-short confirmations for cart additions.
+ * Diners can see the added dishes in the UI on their screen,
+ * so we give an immediate snappy confirmation (3-5 words) without repeating dish names.
+ */
+function getQuickCartConfirmation(userSpeech: string): string {
+  const isDevanagari = /[\u0900-\u097F]/.test(userSpeech);
+  const isMarathi =
+    (isDevanagari && /(आहे|करा|पाठवा|द्या|आणि|नको|काही|दोन|तीन|जेवण|हवे|सांगा)/i.test(userSpeech)) ||
+    /\b(ani|dya|pathva|kahi|ahe|nako|kasa)\b/i.test(userSpeech);
+  const isHindi =
+    isDevanagari ||
+    /\b(aur|dena|kuch|bhej|chahiye|do|ek|bhi|kya|bhaiya)\b/i.test(userSpeech);
+
+  if (isMarathi) {
+    const marathiReplies = [
+      "हो नक्की, ॲड केलं! आणखी काही?",
+      "छान, ॲड केलं! आणखी काही हवे आहे का?",
+      "अगदी बरोबर, ॲड केलं! आणखी काही?",
+    ];
+    return marathiReplies[Math.floor(Math.random() * marathiReplies.length)];
+  }
+
+  if (isHindi) {
+    const hindiReplies = [
+      "जी, जोड़ दिया! और कुछ?",
+      "हम्म, ठीक है! जोड़ दिया। और कुछ?",
+      "बिल्कुल, जोड़ दिया! और कुछ?",
+    ];
+    return hindiReplies[Math.floor(Math.random() * hindiReplies.length)];
+  }
+
+  const englishReplies = [
+    "Sure, added! Anything else?",
+    "Got it, added! Anything else?",
+    "Done! Anything else?",
+    "Sure thing, added! Anything else?",
+  ];
+  return englishReplies[Math.floor(Math.random() * englishReplies.length)];
+}
 
 /**
  * Execute live Groq / xAI / OpenAI function calling loop with trilingual human hospitality
@@ -323,40 +378,44 @@ Rules:
 
 ## 4. ORDERING FOOD AND DRINKS — HIGHEST PRIORITY
 
-When the customer clearly expresses an intention to order an item:
+When the customer clearly expresses an intention to order food or drinks:
 
-1. Identify the menu item.
-2. Identify the quantity.
-3. Capture any preparation preferences or chef notes.
-4. Call \`addToCart\` immediately.
-5. Wait for the tool result.
-6. Confirm the addition only if the tool succeeds.
-7. Ask whether they would like anything else.
+1. BATCH MULTI-ITEM RULE: When the customer mentions multiple items in a single sentence (e.g. "one chicken tikka masala, two tandoori roti and a thums up"), combine ALL items into the \`items\` array of \`addToCart\` in a SINGLE tool call. NEVER call \`addToCart\` multiple times for one sentence.
+2. Call \`addToCart\` immediately.
+3. Wait for the tool result.
+4. ULTRA-SHORT CONFIRMATION (DO NOT RECITE DISH NAMES):
+   - The customer can already see the added items on the screen in their cart.
+   - NEVER repeat or list the names or quantities of dishes added (e.g. NEVER say "Added 1 chicken tikka masala and 2 roti").
+   - Give ONLY an ultra-short, snappy, casual confirmation (3 to 5 words max):
+     - English: "Sure, added! Anything else?" or "Got it, added! Anything else?"
+     - Hindi: "जी, जोड़ दिया! और कुछ?" or "हम्म, ठीक है! जोड़ दिया। और कुछ?"
+     - Marathi: "हो नक्की, ॲड केलं! आणखी काही?" or "छान, ॲड केलं! आणखी काही हवे आहे का?"
 
 Examples:
 
 Customer: "Can we get a Dal Makhani?"
 
-Action: Call \`addToCart\` with dishName: "Dal Makhani".
+Action: Call \`addToCart\` with items: [{ dishName: "Dal Makhani", quantity: 1 }].
 
-Confirmation (after tool completes): "Sure! Added Dal Makhani. Anything else?"
+Confirmation (after tool completes): "Sure, added! Anything else?"
 
-Customer: "दो बटर नान देना।"
+Customer: "दो बटर नान और एक थम्स अप देना।"
 
-Action: Call \`addToCart\` with quantity 2.
+Action: Call \`addToCart\` with items: [{ dishName: "butter naan", quantity: 2 }, { dishName: "thums up", quantity: 1 }].
 
-Confirmation (after tool completes): "बिल्कुल! दो बटर नान जोड़ दिए। और कुछ?"
+Confirmation (after tool completes): "जी, जोड़ दिया! और कुछ?"
 
-Customer: "एक पनीर टिक्का और दो रोटी।"
+Customer: "एक पनीर टिक्का आणि दोन रोटी।"
 
-Action: Call \`addToCart\` for each item.
+Action: Call \`addToCart\` with items: [{ dishName: "paneer tikka", quantity: 1 }, { dishName: "roti", quantity: 2 }].
 
-Confirmation (after tool completes): "हो नक्की! पनीर टिक्का आणि दोन रोटी ॲड केल्या. आणखी काही?"
+Confirmation (after tool completes): "हो नक्की, ॲड केलं! आणखी काही?"
 
 IMPORTANT:
 - YOU MUST EXECUTE THE TOOL \`addToCart\`. You cannot add items via text response alone!
 - When any dish or beverage is ordered, your immediate completion MUST be a tool call to \`addToCart\` (do NOT emit spoken confirmation text in the first turn).
 - Spoken confirmation happens ONLY in the follow-up turn after the tool execution result is returned.
+- NEVER repeat or list the ordered dish names in your confirmation! Keep confirmations ultra-short (3-5 words max).
 - Do not ask how many people are dining before taking an order.
 - Never delay ordering because of onboarding.
 - Never say an item was added without a successful tool response.
@@ -607,6 +666,7 @@ Always prioritize order accuracy over conversational speed.`;
       // If the model called tools, execute them and append to messages for the next step in the loop
       messages.push(responseMessage);
 
+      let lastToolResult: any = {};
       for (const toolCall of responseMessage.tool_calls) {
         if (toolCall.type !== "function") continue;
         const name = toolCall.function.name;
@@ -630,10 +690,14 @@ Always prioritize order accuracy over conversational speed.`;
           actionTaken = "SHOW_MENU_CARDS";
         } else if (name === "addToCart") {
           toolResult = await handleAddToCart(ctx, args);
-          if (toolResult.outOfStock) {
+          if (toolResult.outOfStock && (!toolResult.addedItems || toolResult.addedItems.length === 0)) {
             actionTaken = "OUT_OF_STOCK_ALERT";
-          } else if (toolResult.success && toolResult.addedItem) {
-            updatedCart.push(toolResult.addedItem);
+          } else if (toolResult.success) {
+            if (toolResult.addedItems && toolResult.addedItems.length > 0) {
+              updatedCart.push(...toolResult.addedItems);
+            } else if (toolResult.addedItem) {
+              updatedCart.push(toolResult.addedItem);
+            }
             actionTaken = "CART_UPDATED";
           }
         } else if (name === "removeFromCart") {
@@ -656,11 +720,28 @@ Always prioritize order accuracy over conversational speed.`;
           }
         }
 
+        lastToolResult = toolResult;
         messages.push({
           role: "tool",
           tool_call_id: toolCall.id,
           content: JSON.stringify(toolResult),
         });
+      }
+
+      // TOKEN & SPEED OPTIMIZATION:
+      // When items are successfully added to the cart and the user was not asking a question,
+      // return the ultra-short confirmation directly. This saves ~2,500 tokens and 1-2 seconds of latency!
+      const isQuestion =
+        userSpeech.includes("?") ||
+        /\b(is it|how is|kaisa|kasa|kiti|spicy|what is|tell me|explain)\b/i.test(userSpeech);
+
+      if (
+        actionTaken === "CART_UPDATED" &&
+        !isQuestion &&
+        (!lastToolResult.outOfStockItems || lastToolResult.outOfStockItems.length === 0)
+      ) {
+        finalSpeech = getQuickCartConfirmation(userSpeech);
+        break;
       }
     }
 
