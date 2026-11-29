@@ -32,8 +32,8 @@ export function AudioOrb({ state, isMuted, onToggleMic, caption }: AudioOrbProps
   const statusLabel = {
     idle: "Tap mic to speak",
     listening: "Listening to you...",
-    thinking: "Thinking & checking menu...",
-    speaking: "The Spice Harbor AI speaking",
+    thinking: "Checking menu...",
+    speaking: "Speaking...",
   };
 
   return (

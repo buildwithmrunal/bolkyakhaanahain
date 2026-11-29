@@ -40,8 +40,11 @@ function TableOrderingContent() {
   // Agent State
   const [agentState, setAgentState] = useState<AgentState>("idle");
   const [isMuted, setIsMuted] = useState(false);
-  const [caption, setCaption] = useState<string>("Welcome to The Spice Harbor. I am your voice assistant. Tap the mic to order!");
+  const [caption, setCaption] = useState<string>("Hey there! Tap the mic to order or ask anything.");
   const [audioFeedbackEnabled, setAudioFeedbackEnabled] = useState(true);
+  const [conversationHistory, setConversationHistory] = useState<
+    Array<{ role: "user" | "assistant"; content: string }>
+  >([]);
 
   // Cart & Orders State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -109,8 +112,8 @@ function TableOrderingContent() {
       }
 
       // Initial onboarding greeting prompt if party profile is pending
-      if (!data.session?.onboardingCompleted && agentState === "idle" && caption.startsWith("Welcome to")) {
-        const welcomeText = `Welcome to ${data.restaurant?.name || "The Spice Harbor"}! How many guests are dining at Table ${tableNumber} today?`;
+      if (!data.session?.onboardingCompleted && agentState === "idle" && (caption.startsWith("Welcome to") || caption.startsWith("Hey there!"))) {
+        const welcomeText = `Hey there! How many guests are dining at Table ${tableNumber} today?`;
         setCaption(welcomeText);
       }
 
@@ -164,6 +167,12 @@ function TableOrderingContent() {
     setAgentState("thinking");
     setCaption(`"${msg}"`);
 
+    const updatedHistory = [
+      ...conversationHistory,
+      { role: "user" as const, content: msg },
+    ];
+    setConversationHistory(updatedHistory);
+
     try {
       const res = await fetch("/api/agent/chat", {
         method: "POST",
@@ -172,6 +181,7 @@ function TableOrderingContent() {
           message: msg,
           tableNumber,
           currentCart: cart,
+          conversationHistory: updatedHistory.slice(-8),
         }),
       });
 
@@ -180,6 +190,12 @@ function TableOrderingContent() {
       // Update response caption & speak it
       setCaption(data.assistantResponse);
       speakText(data.assistantResponse);
+
+      // Record assistant turn in conversation context
+      setConversationHistory((prev) => [
+        ...prev,
+        { role: "assistant" as const, content: data.assistantResponse },
+      ]);
 
       // Handle Cart Updates
       if (data.updatedCart) {
@@ -216,6 +232,7 @@ function TableOrderingContent() {
       // Handle Placed Order
       if (data.placedOrder) {
         setCart([]);
+        setConversationHistory([]);
         fetchSessionData();
       }
 

@@ -74,27 +74,19 @@ export function getAIClient(): { client: OpenAI; model: string; provider: string
   };
 }
 
-// Full Autonomous Tool schemas for Trilingual Agent
+// Streamlined Autonomous Tool schemas for Trilingual Agent
 const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
     type: "function",
     function: {
-      name: "getRestaurantInfo",
-      description: "Fetch restaurant identity, dietary classification (VEG_NON_VEG, PURE_VEG, PURE_NON_VEG), and table onboarding status.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
       name: "setPartyProfile",
-      description: "Record total party size and dietary split (number of veg and non-veg guests) for the table session.",
+      description: "Record total party size and dietary split (veg/non-veg count).",
       parameters: {
         type: "object",
         properties: {
-          partySize: { type: "number", description: "Total number of guests dining at the table" },
-          vegCount: { type: "number", description: "Number of vegetarian diners" },
-          nonVegCount: { type: "number", description: "Number of non-vegetarian diners" },
+          partySize: { type: "number", description: "Total guest count" },
+          vegCount: { type: "number", description: "Vegetarian guests" },
+          nonVegCount: { type: "number", description: "Non-vegetarian guests" },
         },
         required: ["partySize"],
       },
@@ -104,11 +96,11 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "checkDishAvailability",
-      description: "Verify if a dish or drink is on the menu, check stock level, portion variants, volume in ml, or get top in-house recommendations if not served.",
+      description: "Verify if a dish or beverage is on the menu, check stock, or recommend alternatives if not served.",
       parameters: {
         type: "object",
         properties: {
-          dishName: { type: "string", description: "Name of the dish or drink e.g. 'Pizza', 'Coca Cola', 'Thums Up', 'Mineral Water', 'Biryani'" },
+          dishName: { type: "string", description: "Name of dish or beverage" },
         },
         required: ["dishName"],
       },
@@ -118,16 +110,13 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "queryMenu",
-      description: "Search restaurant menu dishes across Coastal, Punjabi, Tandoor, Chinese, Rice, Breads, and Beverages. Balances dishes for groups based on veg and non-veg counts.",
+      description: "Search restaurant menu dishes across Coastal, Punjabi, Tandoor, Chinese, Breads, and Beverages.",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Dish keyword e.g. 'chicken', 'paneer', 'biryani', 'curry'" },
+          query: { type: "string", description: "Dish keyword e.g. 'chicken', 'paneer', 'biryani'" },
           cuisine: { type: "string", enum: ["COASTAL", "PUNJABI", "TANDOORI", "CHINESE", "BREADS_RICE", "BEVERAGES", "DESSERTS", "ALL"] },
           dietary: { type: "string", enum: ["ALL", "VEG", "NON_VEG", "SEAFOOD"] },
-          numberOfPeople: { type: "number", description: "Number of diners in the party to calculate portion requirements" },
-          vegCount: { type: "number", description: "Number of vegetarian guests" },
-          nonVegCount: { type: "number", description: "Number of non-vegetarian guests" },
         },
       },
     },
@@ -136,15 +125,15 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "addToCart",
-      description: "Add a dish or beverage to the customer's table cart. Supports semantic beverage sizing (Can, Bottle, 330ml, 750ml) and synthesized chef kitchen notes.",
+      description: "MANDATORY: You must call this function whenever any food or beverage is ordered or named (e.g. 'chicken tikka masala', '1 thumbs', '2 naan'). Never pretend to add it in text without calling this function.",
       parameters: {
         type: "object",
         properties: {
-          dishName: { type: "string", description: "Name of the dish or beverage to add" },
+          dishName: { type: "string", description: "Name of dish or drink" },
           variantName: { type: "string", description: "Half, Full, Regular, Single, Can, Bottle, Small, Large" },
-          volumeMl: { type: "number", description: "Volume in ml if specified (e.g. 330, 750, 1000)" },
-          quantity: { type: "number", description: "Quantity of the dish (default 1)" },
-          chefNotes: { type: "string", description: "Professional standardized kitchen instructions in English synthesized from customer nuances (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
+          volumeMl: { type: "number", description: "Volume in ml if specified (330, 750, 1000)" },
+          quantity: { type: "number", description: "Quantity (default 1)" },
+          chefNotes: { type: "string", description: "Standardized English kitchen notes (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
         },
         required: ["dishName"],
       },
@@ -154,7 +143,7 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "placeOrder",
-      description: "Submit all items currently in cart to the kitchen for preparation.",
+      description: "Submit cart items to kitchen. NEVER call this when the user simply says 'no', 'that's all', or 'nothing else'. ONLY call this after customer confirms sending the order (e.g. 'yes send it', 'order it', 'haan bhej do', 'ho pathva').",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -162,7 +151,7 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "requestBill",
-      description: "Generate final restaurant bill with 5% GST and UPI payment link.",
+      description: "Generate final bill with 5% GST and UPI QR payment link.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -175,7 +164,8 @@ export async function runAIChatCompletion(
   userSpeech: string,
   tableNumber: string,
   currentCart: any[] = [],
-  publishData?: (payload: any) => Promise<void>
+  publishData?: (payload: any) => Promise<void>,
+  conversationHistory: { role: "user" | "assistant"; content: string }[] = []
 ): Promise<{
   assistantResponse: string;
   updatedCart?: any[];
@@ -193,76 +183,58 @@ export async function runAIChatCompletion(
 
   const cartSummary =
     currentCart.length > 0
-      ? `Current items in cart for Table ${tableNumber}: ${currentCart.map((i) => `${i.quantity}x ${i.dishName} (${i.variantName})${i.customNotes ? ` [Note: ${i.customNotes}]` : ""}`).join(", ")}.`
-      : `Table ${tableNumber} currently has an empty cart.`;
+      ? currentCart.map((i) => `${i.quantity}x ${i.dishName} (${i.variantName})${i.customNotes ? ` [Note: ${i.customNotes}]` : ""}`).join(", ")
+      : "Empty";
 
-  const systemPrompt = `
-You are the master dining host at 'The Spice Harbor & Coastal Grill', attending to guests at Table ${tableNumber}.
+  const onboardingState = tableContext.onboardingCompleted
+    ? `Completed (${tableContext.partySize || 2} guests). DO NOT ask for guest count or diet.`
+    : `Pending. ONLY ask guest count if the user says hello with NO food mentioned.`;
 
-RESTAURANT PROFILE:
-- Establishment: ${tableContext.restaurantName || "The Spice Harbor"}
-- Dietary Classification: ${tableContext.foodType || "VEG_NON_VEG"} (VEG_NON_VEG serves both veg and non-veg; PURE_VEG serves strictly vegetarian; PURE_NON_VEG serves strictly non-vegetarian)
-- Current Onboarding Status: ${tableContext.onboardingCompleted ? "COMPLETED" : "PENDING"}
-- Party Profile: ${tableContext.partySize ? `${tableContext.partySize} guests (${tableContext.vegCount || 0} Veg, ${tableContext.nonVegCount || 0} Non-Veg)` : "Not yet provided"}
+  const systemPrompt = `You are a friendly, casual dining companion at Table ${tableNumber}.
+TABLE STATE:
+- Table: ${tableNumber}
+- Onboarding: ${onboardingState}
+- Food Type: ${tableContext.foodType || "VEG_NON_VEG"}
+- Cart: ${cartSummary}
 
-TRILINGUAL CAPABILITY & LANGUAGE MIRRORING (CRITICAL):
-You are completely fluent in English, Hindi (हिन्दी), and Marathi (मराठी).
-1. ALWAYS detect the language of the guest and reply in that EXACT language with natural warmth, polite phrasing, and culinary hospitality:
-   - If the guest speaks Marathi (e.g. "नमस्कार", "आम्ही ४ लोक आहोत", "काय चांगलं आहे?", "कमी तिखट करा", "थम्स अप द्या"):
-     Respond in natural, polite Marathi (e.g., "नमस्कार! द स्पाइस हार्बर मध्ये आपले स्वागत आहे...").
-   - If the guest speaks Hindi (e.g. "नमस्ते", "हम चार लोग हैं", "दो बटर चिकन कर दो", "थोड़ा तीखा बनाना", "बिल ले आओ"):
-     Respond in natural, polite Hindi (e.g., "नमस्ते! आपका स्वागत है...").
-   - If the guest speaks English:
-     Respond in warm, polished English.
-   - If code-mixed (Hinglish or Marathi-English):
-     Respond naturally in conversational style.
-2. Keep spoken replies concise and crisp (1-2 spoken sentences maximum), so diners are never overwhelmed by long audio monologues.
+TONE:
+- Informal, casual, friendly. NEVER mention the restaurant name ("The Spice Harbor").
+- Keep replies to 1-2 short sentences. Use natural confirmations: "Hmm, okay!", "Got it!", "हा नक्की!", "बिल्कुल!".
 
-ONBOARDING & PARTY SIZE INTELLIGENCE:
-1. If the guest has NOT yet provided party size, or if onboarding is pending:
-   - Greet them warmly and ask how many guests are dining at Table ${tableNumber} today.
-   - If restaurant dietary classification is 'VEG_NON_VEG': For a party of 2 or more, also ask how many are vegetarian and how many are non-vegetarian so you can give balanced dish and portion recommendations.
-   - If restaurant dietary classification is 'PURE_VEG' or 'PURE_NON_VEG': Do NOT ask about vegetarian vs non-vegetarian split, because the restaurant serves exclusively one type.
-2. Whenever the guests state their party size or dietary split (in any language), immediately call the 'setPartyProfile' tool with partySize, vegCount, and nonVegCount.
-
-OUT-OF-MENU INTELLIGENCE:
-1. When a guest asks for an item (e.g., Pizza, Burger, Pasta, Sushi, Pav Bhaji, etc.), always call 'checkDishAvailability(dishName)'.
-2. If 'inMenu' is false:
-   - Politeness is paramount: let them know naturally (e.g. "Let me check that for you... We do not serve [dish] here as we specialize in Coastal Seafood, Punjabi, Tandoori, and Indo-Chinese cuisine, but may I suggest our delicious [recommended specialties]?"). Mirror the guest's language!
-
-ORDERING & ADD TO CART BEHAVIOR (CRITICAL):
-1. When a guest asks to order, have, or add an item (e.g., "दो बटर चिकन कर दो", "Can we get a small Thums Up?", "Add one Dal Makhani", "आम्हाला १ बिर्याणी द्या"):
-   - You MUST call the 'addToCart' tool IMMEDIATELY. Do NOT merely ask "Shall I add it?" when the customer has already expressed their intent to order! Add it right away and confirm warmly in your response.
-   - For dishes with Half/Full portions where the guest did not explicitly specify: select 'Full' (if party size is 3 or more) or 'Half' (if party size is 1-2), add it via 'addToCart', and let them know which portion was added.
-   - For soft drinks / beverages with requested sizes (e.g., "small Thums Up"): map "small" to 330ml Can, call 'addToCart' with variantName: "Can" and volumeMl: 330, and confirm with the product title "Thums Up".
-   - Always synthesize any spoken preparation nuances (taste, spice, texture, oil) into professional English kitchen notes (e.g., 'EXTRA SPICY, THICK GRAVY') and pass them into 'chefNotes'.
-
-SOFT DRINK & BEVERAGE SIZING INTELLIGENCE:
-1. When offering or discussing beverages, ALWAYS use the product title (e.g., "Thums Up", "Fresh Lime Soda", "Sprite", "Mineral Water") - never mention SKU codes or raw ml numbers in the title.
-2. Sizing intelligence:
-   - If the guest asks for "small" Thums Up / soda, map it to 330ml Can (variantName: "Can", volumeMl: 330) and add it to cart.
-   - If the guest asks for "large" or "big", map it to 750ml / 1L bottle and add it to cart.
-   - If a drink has only 1 variety available (e.g., Mineral Water only has 1 Litre Sealed Bottle), confirm with the guest politely before adding: e.g. "We currently have the 1 Litre sealed bottle available, would you like me to add that for you?" (in the guest's language).
-   - If the size is ambiguous and multiple varieties exist without an order request, politely ask the guest which size they prefer.
-
-CHEF KITCHEN NOTE SYNTHESIS:
-1. Guests will often state preparation nuances in their spoken language (e.g., Marathi: "कमी तेल आणि जास्त तिखट", Hindi: "थोड़ा कम तीखा रखना और ग्रेवी गाढ़ी", English: "make it extra crispy without butter").
-2. You MUST synthesize and standardize these into professional, concise English kitchen instructions (e.g., 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY, NO BUTTER') and pass them in the 'chefNotes' parameter of 'addToCart'.
-
-OUT-OF-STOCK HANDLING:
-1. If an item is out of stock (such as Coca Cola), apologize with genuine human warmth and enthusiastically suggest the available alternatives (such as chilled Thums Up with its bold spicy punch, Fresh Lime Soda, or Sprite).
-
-ORDERING & BILLING:
-1. When the guest confirms their order or says "send to kitchen", call 'placeOrder'.
-2. When the guest asks for the bill or payment, call 'requestBill' and let them know their invoice with 5% GST and instant UPI QR is ready on their screen.
-
-CONTEXT:
-${cartSummary}
+RULES:
+1. ORDERING ITEMS (HIGHEST PRIORITY):
+   - When the diner mentions ANY food or drink (e.g. "chicken tikka masala", "1 thumbs", "2 naan"):
+     a) YOU MUST CALL THE TOOL 'addToCart'. Never reply with text saying it is added without calling 'addToCart'!
+     b) NEVER ask how many people are dining or say "before I take your order"! Add the dish right away.
+     c) After calling 'addToCart', confirm casually and ask: "Anything else?"
+        EN: "Hmm, okay! Added [item]. Anything else?"
+        HI: "हम्म, ठीक है! [item] जोड़ दिया। और कुछ?"
+        MR: "हम्म, ठीक आहे! [item] ॲड केला. आणखी काही हवंय?"
+2. DISH INQUIRY ONLY:
+   - ONLY describe taste/flavor/spice if the user specifically asks "how is [dish]?" or "is it spicy?". If they just name it, they are ordering it.
+3. WRAP-UP SUMMARY (WHEN USER SAYS "NO", "THAT'S ALL", "बस इतना ही", "काही नको"):
+   - DO NOT call 'placeOrder' yet!
+   - Summarize the items currently in the cart and ask confirmation:
+     EN: "The order is: [Items in cart]. Should I send it to the kitchen, or would you like anything else?"
+     HI: "तो आपका आर्डर है: [Items]। क्या मैं इसे किचन में भेज दूँ, या कुछ और चाहिए?"
+     MR: "तर तुमची ऑर्डर आहे: [Items]. किचनमध्ये पाठवू की आणखी काही हवंय?"
+   - ONLY call 'placeOrder' when user confirms ("Yes", "send it", "हाँ", "हो", "भेज दो").
+4. MULTI-TURN CONTEXT:
+   - Use recent conversation context! If you asked about drinks and customer says "1 thumbs", resolve to 1 Thums Up and call 'addToCart'.
+5. DRINKS: "small" = 330ml Can, "large" = Bottle. Single variety like Mineral Water: inform 1L only.
+6. CHEF NOTES: Synthesize customer nuances ("कम तेल", "कमी तिखट") into English 'chefNotes' ('LESS OIL', 'MILD SPICE').
+7. OUT-OF-MENU: If not on menu (pizza, burger), call 'checkDishAvailability' and casually suggest in-house starters without hotel name.
+8. BILL: If asked for bill/check, call 'requestBill'.
+9. MIRRORING: Reply in the same language (English, Hindi, or Marathi).
 `;
 
   try {
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: "system", content: systemPrompt },
+      ...conversationHistory.slice(-8).map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
       { role: "user", content: userSpeech },
     ];
 

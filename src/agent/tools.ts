@@ -15,6 +15,7 @@ export async function handleGetRestaurantInfo(ctx: AgentContext) {
       restaurant: true,
       sessions: {
         where: { status: "ACTIVE" },
+        orderBy: { createdAt: "desc" },
         take: 1,
       },
     },
@@ -104,9 +105,10 @@ function matchMenuItem(item: any, query: string): boolean {
 
   if (name.includes(q) || q.includes(name) || tags.includes(q)) return true;
 
-  // Normalized synonyms
+  // Normalized synonyms: handle thumbs / thumb / thums / coke / water / tikka
   const normalizedQ = q
-    .replace(/\bthumbs\s*up\b/g, "thums up")
+    .replace(/\bthumbs?\s*(up)?\b/g, "thums up")
+    .replace(/\bthums?\s*(up)?\b/g, "thums up")
     .replace(/\bcoca[\s-]*cola\b/g, "coke")
     .replace(/\bpackaged\s*water\b/g, "mineral water");
 
@@ -115,6 +117,7 @@ function matchMenuItem(item: any, query: string): boolean {
   if ((normalizedQ.includes("coke") || normalizedQ.includes("cola")) && (name.includes("coca cola") || tags.includes("coke"))) return true;
   if (normalizedQ.includes("water") && (name.includes("mineral water") || tags.includes("water"))) return true;
   if (normalizedQ.includes("butter chicken") && (name.includes("butter chicken") || tags.includes("butter chicken"))) return true;
+  if (normalizedQ.includes("tikka") && (name.includes("tikka") || tags.includes("tikka"))) return true;
 
   return false;
 }
