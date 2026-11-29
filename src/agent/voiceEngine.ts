@@ -15,7 +15,8 @@ export async function processCustomerSpeech(
   speechText: string,
   tableNumber: string,
   currentCart: any[] = [],
-  publishData?: (payload: any) => Promise<void>
+  publishData?: (payload: any) => Promise<void>,
+  conversationHistory: { role: "user" | "assistant"; content: string }[] = []
 ): Promise<{
   assistantResponse: string;
   updatedCart?: any[];
@@ -23,8 +24,14 @@ export async function processCustomerSpeech(
   generatedBill?: any;
   actionTaken?: string;
 }> {
-  // 1. Direct LLM Reasoning & Function Calling (100% Autonomous Trilingual Brain)
-  const liveAIResult = await runAIChatCompletion(speechText, tableNumber, currentCart, publishData);
+  // 1. Direct LLM Reasoning & Function Calling (100% Autonomous Trilingual Brain with Context)
+  const liveAIResult = await runAIChatCompletion(
+    speechText,
+    tableNumber,
+    currentCart,
+    publishData,
+    conversationHistory
+  );
 
   if (liveAIResult) {
     return liveAIResult;

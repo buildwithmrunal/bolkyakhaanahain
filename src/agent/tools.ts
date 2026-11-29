@@ -15,6 +15,7 @@ export async function handleGetRestaurantInfo(ctx: AgentContext) {
       restaurant: true,
       sessions: {
         where: { status: "ACTIVE" },
+        orderBy: { createdAt: "desc" },
         take: 1,
       },
     },
@@ -97,16 +98,17 @@ export async function handleSetPartyProfile(
   };
 }
 
-function matchMenuItem(item: any, query: string): boolean {
+export function matchMenuItem(item: any, query: string): boolean {
   const q = query.toLowerCase().trim();
   const name = item.name.toLowerCase();
   const tags = (item.tags || "").toLowerCase();
 
   if (name.includes(q) || q.includes(name) || tags.includes(q)) return true;
 
-  // Normalized synonyms
+  // Normalized synonyms: handle thumbs / thumb / thums / coke / water / tikka
   const normalizedQ = q
-    .replace(/\bthumbs\s*up\b/g, "thums up")
+    .replace(/\bthumbs?\s*(up)?\b/g, "thums up")
+    .replace(/\bthums?\s*(up)?\b/g, "thums up")
     .replace(/\bcoca[\s-]*cola\b/g, "coke")
     .replace(/\bpackaged\s*water\b/g, "mineral water");
 
@@ -115,6 +117,7 @@ function matchMenuItem(item: any, query: string): boolean {
   if ((normalizedQ.includes("coke") || normalizedQ.includes("cola")) && (name.includes("coca cola") || tags.includes("coke"))) return true;
   if (normalizedQ.includes("water") && (name.includes("mineral water") || tags.includes("water"))) return true;
   if (normalizedQ.includes("butter chicken") && (name.includes("butter chicken") || tags.includes("butter chicken"))) return true;
+  if (normalizedQ.includes("tikka") && (name.includes("tikka") || tags.includes("tikka"))) return true;
 
   return false;
 }
@@ -414,6 +417,36 @@ export async function handleAddToCart(
     variantSelected: selectedVariant.variantName,
     chefNoteRecorded: finalChefNote,
     message: `Added ${quantity}x ${selectedVariant.variantName} ${matchedDish.name}.${finalChefNote ? ` Kitchen note: [${finalChefNote}]` : ""}`,
+  };
+}
+
+/**
+ * 4.5. Remove Item from Cart
+ */
+export async function handleRemoveFromCart(
+  ctx: AgentContext,
+  params: { dishName: string },
+  currentCart: any[]
+) {
+  const { dishName } = params;
+  const index = currentCart.findIndex((i) => matchMenuItem({ name: i.dishName }, dishName));
+  if (index === -1) {
+    return { success: false, message: `Could not find ${dishName} in your cart.` };
+  }
+
+  const removed = currentCart.splice(index, 1)[0];
+
+  if (ctx.publishData) {
+    await ctx.publishData({
+      type: "CART_ITEM_REMOVED",
+      menuItemId: removed.menuItemId,
+    });
+  }
+
+  return {
+    success: true,
+    removedItem: removed,
+    message: `Removed ${removed.dishName} from cart.`,
   };
 }
 

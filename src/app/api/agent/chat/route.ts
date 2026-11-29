@@ -4,7 +4,7 @@ import { processCustomerSpeech } from "@/agent/voiceEngine";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { message, tableNumber, currentCart } = body;
+    const { message, tableNumber, currentCart, conversationHistory } = body;
 
     if (!message || !tableNumber) {
       return NextResponse.json({ error: "message and tableNumber are required" }, { status: 400 });
@@ -13,7 +13,9 @@ export async function POST(req: NextRequest) {
     const result = await processCustomerSpeech(
       message,
       tableNumber,
-      currentCart || []
+      currentCart || [],
+      undefined,
+      conversationHistory || []
     );
 
     return NextResponse.json(result);

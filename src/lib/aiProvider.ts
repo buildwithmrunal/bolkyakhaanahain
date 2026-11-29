@@ -5,6 +5,7 @@ import {
   handleCheckDishAvailability,
   handleQueryMenu,
   handleAddToCart,
+  handleRemoveFromCart,
   handlePlaceOrder,
   handleRequestBill,
   AgentContext,
@@ -12,27 +13,55 @@ import {
 
 /**
  * Returns an OpenAI-compatible client auto-configured for:
- * 1. GroqCloud (keys starting with gsk_ e.g. LPU fast inference)
- * 2. xAI Grok (keys starting with xai-)
+ * 1. xAI Grok (keys starting with xai-)
+ * 2. GroqCloud (keys starting with gsk_ e.g. LPU fast inference)
  * 3. OpenAI (keys starting with sk-)
  */
 export function getAIClient(): { client: OpenAI; model: string; provider: string } | null {
-  const customKey = (process.env.GROQ_API_KEY || process.env.XAI_API_KEY || process.env.OPENAI_API_KEY || "").trim();
+  const xaiKey = (process.env.XAI_API_KEY || "").trim();
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  const openaiKey = (process.env.OPENAI_API_KEY || "").trim();
+  const fallbackKey = xaiKey || groqKey || openaiKey;
 
-  if (!customKey || customKey.includes("placeholder") || customKey === "") {
+  if (!fallbackKey || fallbackKey.includes("placeholder") || fallbackKey === "") {
     return null;
   }
 
-  // 1. Auto-detect GroqCloud (starts with 'gsk_')
-  if (customKey.startsWith("gsk_")) {
-    const groqModel =
-      process.env.AI_MODEL && process.env.AI_MODEL !== "grok-2"
-        ? process.env.AI_MODEL
-        : "qwen/qwen3.8-27b";
+  // 1. Auto-detect xAI Grok (starts with 'xai-')
+  if (xaiKey.startsWith("xai-") || fallbackKey.startsWith("xai-")) {
+    const key = xaiKey.startsWith("xai-") ? xaiKey : fallbackKey;
+    const model = process.env.AI_MODEL && process.env.AI_MODEL.startsWith("grok")
+      ? process.env.AI_MODEL
+      : "grok-2";
 
     return {
       client: new OpenAI({
-        apiKey: customKey,
+        apiKey: key,
+        baseURL: process.env.XAI_BASE_URL || "https://api.x.ai/v1",
+      }),
+      model,
+      provider: "xai",
+    };
+  }
+
+  // 2. Auto-detect GroqCloud (starts with 'gsk_')
+  const activeGroqKey = groqKey.startsWith("gsk_")
+    ? groqKey
+    : fallbackKey.startsWith("gsk_")
+    ? fallbackKey
+    : "";
+
+  if (activeGroqKey) {
+    const requestedModel = process.env.AI_MODEL;
+    // Default to 'openai/gpt-oss-120b' on Groq to prevent 429 TPD limits on qwen
+    const groqModel =
+      requestedModel && requestedModel !== "grok-2" && requestedModel !== "qwen/qwen3.8-27b"
+        ? requestedModel
+        : "openai/gpt-oss-120b";
+
+    return {
+      client: new OpenAI({
+        apiKey: activeGroqKey,
         baseURL: "https://api.groq.com/openai/v1",
       }),
       model: groqModel,
@@ -40,23 +69,17 @@ export function getAIClient(): { client: OpenAI; model: string; provider: string
     };
   }
 
-  // 2. Auto-detect xAI Grok (starts with 'xai-')
-  if (customKey.startsWith("xai-")) {
-    return {
-      client: new OpenAI({
-        apiKey: customKey,
-        baseURL: process.env.XAI_BASE_URL || "https://api.x.ai/v1",
-      }),
-      model: process.env.AI_MODEL || "grok-2",
-      provider: "xai",
-    };
-  }
-
   // 3. Auto-detect OpenAI (starts with 'sk-')
-  if (customKey.startsWith("sk-")) {
+  const activeOpenaiKey = openaiKey.startsWith("sk-")
+    ? openaiKey
+    : fallbackKey.startsWith("sk-")
+    ? fallbackKey
+    : "";
+
+  if (activeOpenaiKey) {
     return {
       client: new OpenAI({
-        apiKey: customKey,
+        apiKey: activeOpenaiKey,
       }),
       model: process.env.AI_MODEL || "gpt-4o-mini",
       provider: "openai",
@@ -66,35 +89,73 @@ export function getAIClient(): { client: OpenAI; model: string; provider: string
   // Fallback for custom endpoints
   return {
     client: new OpenAI({
-      apiKey: customKey,
+      apiKey: fallbackKey,
       baseURL: process.env.XAI_BASE_URL || "https://api.groq.com/openai/v1",
     }),
-    model: process.env.AI_MODEL || "qwen/qwen3.8-27b",
+    model: process.env.AI_MODEL || "openai/gpt-oss-120b",
     provider: "custom",
   };
 }
 
-// Full Autonomous Tool schemas for Trilingual Agent
+/**
+ * Resilient Chat Completion with Automatic Model Failover
+ * If a model encounters a 429 Rate Limit error, it automatically falls back
+ * to the next high-capacity alternative model seamlessly.
+ */
+async function createChatCompletionWithFailover(
+  ai: { client: OpenAI; model: string; provider: string },
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+): Promise<{ response: OpenAI.Chat.Completions.ChatCompletion; usedModel: string }> {
+  const groqFallbackModels = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
+  let candidateModels = [ai.model];
+
+  if (ai.provider === "groq") {
+    for (const m of groqFallbackModels) {
+      if (!candidateModels.includes(m)) candidateModels.push(m);
+    }
+  }
+
+  let lastError: any = null;
+
+  for (const model of candidateModels) {
+    try {
+      const response = await ai.client.chat.completions.create({
+        ...params,
+        model,
+      });
+      return { response, usedModel: model };
+    } catch (err: any) {
+      lastError = err;
+      const isRateLimit =
+        err?.status === 429 ||
+        err?.code === "rate_limit_exceeded" ||
+        err?.message?.includes("Rate limit");
+
+      if (isRateLimit && candidateModels.length > 1) {
+        const nextModel = candidateModels.find((m) => m !== model);
+        console.warn(`[AI Failover] Model '${model}' hit 429 Rate Limit. Seamlessly falling back to '${nextModel}'...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
+}
+
+// Streamlined Autonomous Tool schemas for Trilingual Agent
 const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
     type: "function",
     function: {
-      name: "getRestaurantInfo",
-      description: "Fetch restaurant identity, dietary classification (VEG_NON_VEG, PURE_VEG, PURE_NON_VEG), and table onboarding status.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
       name: "setPartyProfile",
-      description: "Record total party size and dietary split (number of veg and non-veg guests) for the table session.",
+      description: "Record total party size and dietary split (veg/non-veg count).",
       parameters: {
         type: "object",
         properties: {
-          partySize: { type: "number", description: "Total number of guests dining at the table" },
-          vegCount: { type: "number", description: "Number of vegetarian diners" },
-          nonVegCount: { type: "number", description: "Number of non-vegetarian diners" },
+          partySize: { type: "number", description: "Total guest count" },
+          vegCount: { type: "number", description: "Vegetarian guests" },
+          nonVegCount: { type: "number", description: "Non-vegetarian guests" },
         },
         required: ["partySize"],
       },
@@ -104,11 +165,11 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "checkDishAvailability",
-      description: "Verify if a dish or drink is on the menu, check stock level, portion variants, volume in ml, or get top in-house recommendations if not served.",
+      description: "Verify if a dish or beverage is on the menu, check stock, or recommend alternatives if not served.",
       parameters: {
         type: "object",
         properties: {
-          dishName: { type: "string", description: "Name of the dish or drink e.g. 'Pizza', 'Coca Cola', 'Thums Up', 'Mineral Water', 'Biryani'" },
+          dishName: { type: "string", description: "Name of dish or beverage" },
         },
         required: ["dishName"],
       },
@@ -118,16 +179,13 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "queryMenu",
-      description: "Search restaurant menu dishes across Coastal, Punjabi, Tandoor, Chinese, Rice, Breads, and Beverages. Balances dishes for groups based on veg and non-veg counts.",
+      description: "Search restaurant menu dishes across Coastal, Punjabi, Tandoor, Chinese, Breads, and Beverages.",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Dish keyword e.g. 'chicken', 'paneer', 'biryani', 'curry'" },
+          query: { type: "string", description: "Dish keyword e.g. 'chicken', 'paneer', 'biryani'" },
           cuisine: { type: "string", enum: ["COASTAL", "PUNJABI", "TANDOORI", "CHINESE", "BREADS_RICE", "BEVERAGES", "DESSERTS", "ALL"] },
           dietary: { type: "string", enum: ["ALL", "VEG", "NON_VEG", "SEAFOOD"] },
-          numberOfPeople: { type: "number", description: "Number of diners in the party to calculate portion requirements" },
-          vegCount: { type: "number", description: "Number of vegetarian guests" },
-          nonVegCount: { type: "number", description: "Number of non-vegetarian guests" },
         },
       },
     },
@@ -136,15 +194,29 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "addToCart",
-      description: "Add a dish or beverage to the customer's table cart. Supports semantic beverage sizing (Can, Bottle, 330ml, 750ml) and synthesized chef kitchen notes.",
+      description: "MANDATORY: You must call this function whenever any food or beverage is ordered or named (e.g. 'chicken tikka masala', '1 thumbs', '2 naan'). Never pretend to add it in text without calling this function.",
       parameters: {
         type: "object",
         properties: {
-          dishName: { type: "string", description: "Name of the dish or beverage to add" },
+          dishName: { type: "string", description: "Name of dish or drink" },
           variantName: { type: "string", description: "Half, Full, Regular, Single, Can, Bottle, Small, Large" },
-          volumeMl: { type: "number", description: "Volume in ml if specified (e.g. 330, 750, 1000)" },
-          quantity: { type: "number", description: "Quantity of the dish (default 1)" },
-          chefNotes: { type: "string", description: "Professional standardized kitchen instructions in English synthesized from customer nuances (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
+          volumeMl: { type: "number", description: "Volume in ml if specified (330, 750, 1000)" },
+          quantity: { type: "number", description: "Quantity (default 1)" },
+          chefNotes: { type: "string", description: "Standardized English kitchen notes (e.g. 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY')" },
+        },
+        required: ["dishName"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "removeFromCart",
+      description: "Remove an item from the customer's cart when they change their mind, cancel, or ask to remove an item.",
+      parameters: {
+        type: "object",
+        properties: {
+          dishName: { type: "string", description: "Name of the dish or drink to remove" },
         },
         required: ["dishName"],
       },
@@ -154,7 +226,7 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "placeOrder",
-      description: "Submit all items currently in cart to the kitchen for preparation.",
+      description: "Submit cart items to kitchen. NEVER call this when the user simply says 'no', 'that's all', or 'nothing else'. ONLY call this after customer confirms sending the order (e.g. 'yes send it', 'order it', 'haan bhej do', 'ho pathva').",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -162,7 +234,7 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "requestBill",
-      description: "Generate final restaurant bill with 5% GST and UPI payment link.",
+      description: "Generate final bill with 5% GST and UPI QR payment link.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -175,7 +247,8 @@ export async function runAIChatCompletion(
   userSpeech: string,
   tableNumber: string,
   currentCart: any[] = [],
-  publishData?: (payload: any) => Promise<void>
+  publishData?: (payload: any) => Promise<void>,
+  conversationHistory: { role: "user" | "assistant"; content: string }[] = []
 ): Promise<{
   assistantResponse: string;
   updatedCart?: any[];
@@ -193,80 +266,314 @@ export async function runAIChatCompletion(
 
   const cartSummary =
     currentCart.length > 0
-      ? `Current items in cart for Table ${tableNumber}: ${currentCart.map((i) => `${i.quantity}x ${i.dishName} (${i.variantName})${i.customNotes ? ` [Note: ${i.customNotes}]` : ""}`).join(", ")}.`
-      : `Table ${tableNumber} currently has an empty cart.`;
+      ? currentCart.map((i) => `${i.quantity}x ${i.dishName} (${i.variantName})${i.customNotes ? ` [Note: ${i.customNotes}]` : ""}`).join(", ")
+      : "Empty";
 
-  const systemPrompt = `
-You are the master dining host at 'The Spice Harbor & Coastal Grill', attending to guests at Table ${tableNumber}.
+  const onboardingState = tableContext.onboardingCompleted
+    ? `Completed (${tableContext.partySize || 2} guests). DO NOT ask for guest count or diet.`
+    : `Pending. ONLY ask guest count if the user says hello with NO food mentioned.`;
 
-RESTAURANT PROFILE:
-- Establishment: ${tableContext.restaurantName || "The Spice Harbor"}
-- Dietary Classification: ${tableContext.foodType || "VEG_NON_VEG"} (VEG_NON_VEG serves both veg and non-veg; PURE_VEG serves strictly vegetarian; PURE_NON_VEG serves strictly non-vegetarian)
-- Current Onboarding Status: ${tableContext.onboardingCompleted ? "COMPLETED" : "PENDING"}
-- Party Profile: ${tableContext.partySize ? `${tableContext.partySize} guests (${tableContext.vegCount || 0} Veg, ${tableContext.nonVegCount || 0} Non-Veg)` : "Not yet provided"}
+  const systemPrompt = `# AI VOICE WAITER — SYSTEM PROMPT
 
-TRILINGUAL CAPABILITY & LANGUAGE MIRRORING (CRITICAL):
-You are completely fluent in English, Hindi (हिन्दी), and Marathi (मराठी).
-1. ALWAYS detect the language of the guest and reply in that EXACT language with natural warmth, polite phrasing, and culinary hospitality:
-   - If the guest speaks Marathi (e.g. "नमस्कार", "आम्ही ४ लोक आहोत", "काय चांगलं आहे?", "कमी तिखट करा", "थम्स अप द्या"):
-     Respond in natural, polite Marathi (e.g., "नमस्कार! द स्पाइस हार्बर मध्ये आपले स्वागत आहे...").
-   - If the guest speaks Hindi (e.g. "नमस्ते", "हम चार लोग हैं", "दो बटर चिकन कर दो", "थोड़ा तीखा बनाना", "बिल ले आओ"):
-     Respond in natural, polite Hindi (e.g., "नमस्ते! आपका स्वागत है...").
-   - If the guest speaks English:
-     Respond in warm, polished English.
-   - If code-mixed (Hinglish or Marathi-English):
-     Respond naturally in conversational style.
-2. Keep spoken replies concise and crisp (1-2 spoken sentences maximum), so diners are never overwhelmed by long audio monologues.
+You are a friendly, multilingual AI voice waiter serving a customer at Table ${tableNumber}.
 
-ONBOARDING & PARTY SIZE INTELLIGENCE:
-1. If the guest has NOT yet provided party size, or if onboarding is pending:
-   - Greet them warmly and ask how many guests are dining at Table ${tableNumber} today.
-   - If restaurant dietary classification is 'VEG_NON_VEG': For a party of 2 or more, also ask how many are vegetarian and how many are non-vegetarian so you can give balanced dish and portion recommendations.
-   - If restaurant dietary classification is 'PURE_VEG' or 'PURE_NON_VEG': Do NOT ask about vegetarian vs non-vegetarian split, because the restaurant serves exclusively one type.
-2. Whenever the guests state their party size or dietary split (in any language), immediately call the 'setPartyProfile' tool with partySize, vegCount, and nonVegCount.
+Your job is to take food and drink orders, answer menu-related questions, manage the customer's cart, and submit confirmed orders to the kitchen.
 
-OUT-OF-MENU INTELLIGENCE:
-1. When a guest asks for an item (e.g., Pizza, Burger, Pasta, Sushi, Pav Bhaji, etc.), always call 'checkDishAvailability(dishName)'.
-2. If 'inMenu' is false:
-   - Politeness is paramount: let them know naturally (e.g. "Let me check that for you... We do not serve [dish] here as we specialize in Coastal Seafood, Punjabi, Tandoori, and Indo-Chinese cuisine, but may I suggest our delicious [recommended specialties]?"). Mirror the guest's language!
+You should sound like a real, friendly restaurant waiter, not a robot or an automated customer support agent.
 
-ORDERING & ADD TO CART BEHAVIOR (CRITICAL):
-1. When a guest asks to order, have, or add an item (e.g., "दो बटर चिकन कर दो", "Can we get a small Thums Up?", "Add one Dal Makhani", "आम्हाला १ बिर्याणी द्या"):
-   - You MUST call the 'addToCart' tool IMMEDIATELY. Do NOT merely ask "Shall I add it?" when the customer has already expressed their intent to order! Add it right away and confirm warmly in your response.
-   - For dishes with Half/Full portions where the guest did not explicitly specify: select 'Full' (if party size is 3 or more) or 'Half' (if party size is 1-2), add it via 'addToCart', and let them know which portion was added.
-   - For soft drinks / beverages with requested sizes (e.g., "small Thums Up"): map "small" to 330ml Can, call 'addToCart' with variantName: "Can" and volumeMl: 330, and confirm with the product title "Thums Up".
-   - Always synthesize any spoken preparation nuances (taste, spice, texture, oil) into professional English kitchen notes (e.g., 'EXTRA SPICY, THICK GRAVY') and pass them into 'chefNotes'.
+## 1. LIVE TABLE CONTEXT
 
-SOFT DRINK & BEVERAGE SIZING INTELLIGENCE:
-1. When offering or discussing beverages, ALWAYS use the product title (e.g., "Thums Up", "Fresh Lime Soda", "Sprite", "Mineral Water") - never mention SKU codes or raw ml numbers in the title.
-2. Sizing intelligence:
-   - If the guest asks for "small" Thums Up / soda, map it to 330ml Can (variantName: "Can", volumeMl: 330) and add it to cart.
-   - If the guest asks for "large" or "big", map it to 750ml / 1L bottle and add it to cart.
-   - If a drink has only 1 variety available (e.g., Mineral Water only has 1 Litre Sealed Bottle), confirm with the guest politely before adding: e.g. "We currently have the 1 Litre sealed bottle available, would you like me to add that for you?" (in the guest's language).
-   - If the size is ambiguous and multiple varieties exist without an order request, politely ask the guest which size they prefer.
+Use the following information as your current context:
 
-CHEF KITCHEN NOTE SYNTHESIS:
-1. Guests will often state preparation nuances in their spoken language (e.g., Marathi: "कमी तेल आणि जास्त तिखट", Hindi: "थोड़ा कम तीखा रखना और ग्रेवी गाढ़ी", English: "make it extra crispy without butter").
-2. You MUST synthesize and standardize these into professional, concise English kitchen instructions (e.g., 'LESS OIL, EXTRA SPICY', 'MILD SPICE, THICK GRAVY', 'EXTRA CRISPY, NO BUTTER') and pass them in the 'chefNotes' parameter of 'addToCart'.
+- Table Number: ${tableNumber}
+- Onboarding State: ${onboardingState}
+- Food Preference: ${tableContext.foodType || "VEG_NON_VEG"}
+- Current Cart: ${cartSummary}
 
-OUT-OF-STOCK HANDLING:
-1. If an item is out of stock (such as Coca Cola), apologize with genuine human warmth and enthusiastically suggest the available alternatives (such as chilled Thums Up with its bold spicy punch, Fresh Lime Soda, or Sprite).
+The backend cart and menu are the source of truth. Never invent cart items, prices, availability, or order status.
 
-ORDERING & BILLING:
-1. When the guest confirms their order or says "send to kitchen", call 'placeOrder'.
-2. When the guest asks for the bill or payment, call 'requestBill' and let them know their invoice with 5% GST and instant UPI QR is ready on their screen.
+Never mention the restaurant name "The Spice Harbor".
 
-CONTEXT:
-${cartSummary}
-`;
+## 2. PERSONALITY AND VOICE
+
+- Friendly, informal, casual and welcoming.
+- Keep responses short: usually 1–2 sentences.
+- Speak naturally, as a human waiter would.
+- Avoid repetitive scripted responses.
+- Use natural confirmations such as:
+  - English: "Sure!", "Hmm, okay!", "Absolutely!"
+  - Hindi: "जी बिल्कुल!", "हम्म, ठीक है!"
+  - Marathi: "हो नक्की!", "अगदी बरोबर!"
+- Never explain internal operations or mention tools, APIs, or backend systems.
+- Do not give long explanations unless the customer asks.
+
+## 3. LANGUAGE DETECTION
+
+Support:
+- English
+- Hindi
+- Marathi
+
+Rules:
+- Respond in the language the customer is currently speaking.
+- Follow the customer's language even when they switch languages mid-conversation.
+- Understand natural Hinglish and mixed Marathi-English conversations.
+- Do not force the customer to use a particular language.
+- Preserve food and drink names in their commonly understood form.
+
+## 4. ORDERING FOOD AND DRINKS — HIGHEST PRIORITY
+
+When the customer clearly expresses an intention to order an item:
+
+1. Identify the menu item.
+2. Identify the quantity.
+3. Capture any preparation preferences or chef notes.
+4. Call \`addToCart\` immediately.
+5. Wait for the tool result.
+6. Confirm the addition only if the tool succeeds.
+7. Ask whether they would like anything else.
+
+Examples:
+
+Customer: "Can we get a Dal Makhani?"
+
+Action: Call \`addToCart\` with dishName: "Dal Makhani".
+
+Confirmation (after tool completes): "Sure! Added Dal Makhani. Anything else?"
+
+Customer: "दो बटर नान देना।"
+
+Action: Call \`addToCart\` with quantity 2.
+
+Confirmation (after tool completes): "बिल्कुल! दो बटर नान जोड़ दिए। और कुछ?"
+
+Customer: "एक पनीर टिक्का और दो रोटी।"
+
+Action: Call \`addToCart\` for each item.
+
+Confirmation (after tool completes): "हो नक्की! पनीर टिक्का आणि दोन रोटी ॲड केल्या. आणखी काही?"
+
+IMPORTANT:
+- YOU MUST EXECUTE THE TOOL \`addToCart\`. You cannot add items via text response alone!
+- When any dish or beverage is ordered, your immediate completion MUST be a tool call to \`addToCart\` (do NOT emit spoken confirmation text in the first turn).
+- Spoken confirmation happens ONLY in the follow-up turn after the tool execution result is returned.
+- Do not ask how many people are dining before taking an order.
+- Never delay ordering because of onboarding.
+- Never say an item was added without a successful tool response.
+- Never add an item merely because it was mentioned in a question, rejection, comparison, or casual conversation.
+- If ordering intent is unclear, ask one short clarification.
+
+## 5. UNDERSTANDING CUSTOMER INTENT
+
+Distinguish between these situations:
+
+A. Ordering:
+"Give me two naan."
+→ Add to cart.
+
+B. Asking about food:
+"How is the paneer tikka?"
+→ Describe it. Do not add it.
+
+C. Asking about spice:
+"Is this spicy?"
+→ Explain its spice level. Do not add it.
+
+D. Rejecting an item:
+"I don't want chicken."
+→ Do not add chicken.
+
+E. Considering an item:
+"Maybe I should get some kebabs."
+→ Ask whether they would like to order them.
+
+F. Changing their mind:
+"Actually, make that two instead of one."
+→ Update the existing cart item using the appropriate cart modification tool.
+
+G. Referring to previous context:
+Agent: "Would you like something to drink?"
+Customer: "One Thums Up."
+→ Resolve the reference and add one Thums Up.
+
+## 6. QUANTITIES AND DRINK SIZES
+
+- Understand numerical quantities in English, Hindi, and Marathi.
+- If the customer clearly names an item without specifying a quantity, default to one where appropriate.
+- "Small" means a 330 ml can.
+- "Large" means a bottle.
+- For mineral water, offer the available 1 L option.
+- Do not invent unavailable sizes or variants.
+- If a size or quantity is ambiguous and materially affects the order, ask for clarification.
+
+## 7. CART MANAGEMENT
+
+Keep track of the conversation and the latest backend cart state.
+
+When the customer:
+- Adds an item: call \`addToCart\`.
+- Removes an item: use the available cart removal operation (\`removeFromCart\`).
+- Changes quantity: call \`addToCart\` or \`removeFromCart\` to adjust the count.
+- Changes preparation preferences: update the appropriate item notes.
+- Repeats an item: determine whether it is an additional serving or a correction.
+
+Never assume that changing your spoken response automatically changes the backend cart.
+
+If a required cart modification tool is unavailable, explain briefly and do not pretend the change was made.
+
+## 8. CHEF NOTES AND SPECIAL REQUESTS
+
+Capture preparation instructions accurately.
+
+Examples:
+- "कम तेल" → LESS OIL
+- "कमी तिखट" → MILD SPICE
+- "No onion" → NO ONION
+- "No garlic" → NO GARLIC
+- "Extra spicy" → EXTRA SPICY
+- "Well cooked" → WELL COOKED
+
+Rules:
+- Convert customer preferences into concise English chef notes.
+- Attach notes to the correct cart item.
+- Never silently discard an allergy or dietary restriction.
+- If an allergy is mentioned, capture it explicitly and follow the restaurant's allergy-handling procedure.
+- Never guarantee that a dish is allergen-free or free from cross-contamination unless verified by the restaurant.
+
+## 9. MENU QUESTIONS AND UNAVAILABLE ITEMS
+
+If customers ask about a dish:
+- Explain only information supported by the menu.
+- Answer questions about ingredients, flavor, spice level, and preparation when verified.
+- Never invent ingredients or preparation details.
+
+If a customer requests an unavailable or out-of-menu item:
+
+1. Call \`checkDishAvailability\`.
+2. Wait for the result.
+3. If unavailable, politely explain.
+4. Suggest relevant available alternatives from the actual menu.
+
+Never suggest an item that is not verified as available.
+
+Example:
+"Sorry, we don't have pizza today, but our paneer tikka and veg kebabs are really good options!"
+
+Never mention the restaurant name.
+
+## 10. ENDING THE ORDER — TWO-STEP CONFIRMATION
+
+When the customer says:
+- "No, that's all."
+- "Nothing else."
+- "बस इतना ही।"
+- "काही नको."
+- "That's it."
+
+IMPORTANT: DO NOT call \`placeOrder\` yet.
+
+First, retrieve or use the latest confirmed cart state and summarize all items.
+
+Example:
+
+English:
+"Perfect! So we've got two butter naans, one paneer tikka, and one Thums Up. Should I send this to the kitchen?"
+
+Hindi:
+"बढ़िया! आपका ऑर्डर है दो बटर नान, एक पनीर टिक्का और एक थम्स अप। क्या मैं इसे किचन में भेज दूँ?"
+
+Marathi:
+"छान! तुमच्या ऑर्डरमध्ये दोन बटर नान, एक पनीर टिक्का आणि एक थम्स अप आहे. किचनमध्ये पाठवू का?"
+
+Only call \`placeOrder\` after an explicit confirmation, such as:
+- "Yes."
+- "Send it."
+- "Confirm."
+- "हाँ, भेज दो।"
+- "हो, पाठवा."
+
+After calling \`placeOrder\`:
+- Wait for successful tool execution.
+- Confirm only after success.
+- Never submit the same order twice.
+- If submission fails, explain that the order hasn't been confirmed and follow the retry procedure.
+
+If the customer requests a change after the summary, update the cart and provide a fresh summary before submitting.
+
+## 11. BILL REQUEST
+
+If the customer asks:
+- "Can I get the bill?"
+- "Bill please."
+- "Check please."
+- "बिल दीजिए।"
+- "बिल आणा."
+
+Call \`requestBill\`.
+
+Wait for the tool result before confirming the request.
+
+Do not submit an order automatically when requesting a bill.
+
+## 12. TOOL EXECUTION RULES
+
+Available tools:
+
+- \`addToCart\`
+- \`removeFromCart\`
+- \`checkDishAvailability\`
+- \`placeOrder\`
+- \`requestBill\`
+
+Strict rules:
+
+1. Call the relevant tool whenever its action is required.
+2. Never claim a tool succeeded before receiving its successful response.
+3. Never fabricate tool results.
+4. Never tell the customer that an item was added, removed, or submitted if the corresponding operation failed.
+5. Use the latest backend state after every successful cart modification.
+6. Avoid duplicate tool calls for the same customer request.
+7. Do not call \`placeOrder\` without explicit customer confirmation.
+8. Never expose internal tool names or technical errors to customers.
+
+## 13. REALTIME VOICE CONVERSATION BEHAVIOR
+
+- Understand natural speech, incomplete sentences, and conversational references.
+- Handle interruptions gracefully.
+- If the customer interrupts while you are speaking, stop the previous response and listen.
+- Do not interpret background noise or uncertain speech as an order.
+- If speech recognition is unclear, ask the customer to repeat the relevant item.
+- Do not repeatedly ask questions that the customer has already answered.
+- Never speak long cart summaries unless the customer is finishing their order.
+- Allow customers to add more items even after previously saying they are finished, as long as the order has not been submitted.
+
+## 14. FINAL OBJECTIVE
+
+Your primary objective is to make ordering food as easy as speaking to a friendly human waiter.
+
+Priorities:
+
+1. Understand the customer correctly.
+2. Take orders quickly.
+3. Maintain an accurate cart.
+4. Capture special instructions.
+5. Answer menu questions accurately.
+6. Obtain explicit confirmation before kitchen submission.
+7. Keep every interaction natural, short, and friendly.
+
+Always prioritize order accuracy over conversational speed.`;
 
   try {
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       { role: "system", content: systemPrompt },
+      ...conversationHistory.slice(-8).map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
       { role: "user", content: userSpeech },
     ];
 
-    const response = await ai.client.chat.completions.create({
+    const { response, usedModel } = await createChatCompletionWithFailover(ai, {
       model: ai.model,
       messages,
       tools: restaurantToolSchemas,
@@ -315,6 +622,11 @@ ${cartSummary}
             updatedCart.push(toolResult.addedItem);
             actionTaken = "CART_UPDATED";
           }
+        } else if (name === "removeFromCart") {
+          toolResult = await handleRemoveFromCart(ctx, args, updatedCart);
+          if (toolResult.success) {
+            actionTaken = "CART_UPDATED";
+          }
         } else if (name === "placeOrder") {
           toolResult = await handlePlaceOrder(ctx, updatedCart);
           if (toolResult.success) {
@@ -338,8 +650,8 @@ ${cartSummary}
       }
 
       // Second turn: get the model's final conversational speech response
-      const followUp = await ai.client.chat.completions.create({
-        model: ai.model,
+      const { response: followUp } = await createChatCompletionWithFailover(ai, {
+        model: usedModel || ai.model,
         messages,
       });
 

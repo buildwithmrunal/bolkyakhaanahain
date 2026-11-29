@@ -211,6 +211,21 @@ async function main() {
     },
     {
       categoryId: catPunjabi.id,
+      name: "Chicken Tikka Masala",
+      description: "Char-grilled smoky tandoori chicken tikka chunks simmered in a spiced tomato-onion cream gravy.",
+      dietary: "NON_VEG",
+      spiciness: "MEDIUM",
+      cuisine: "PUNJABI",
+      tags: "chicken tikka masala,chicken tikka,tikka masala,popular,bestseller",
+      isAvailable: true,
+      stockQuantity: 40,
+      variants: [
+        { variantName: "Half", price: 290, servesMin: 1, servesMax: 2 },
+        { variantName: "Full", price: 520, servesMin: 3, servesMax: 4 },
+      ],
+    },
+    {
+      categoryId: catPunjabi.id,
       name: "Dal Makhani Amritsari",
       description: "Whole black urad lentils slow-cooked overnight with cream and fresh butter.",
       dietary: "VEG",
