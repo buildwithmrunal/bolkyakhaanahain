@@ -1,5 +1,5 @@
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -41,19 +41,37 @@ model Table {
 }
 
 model Session {
-  id                  String    @id @default(uuid())
+  id                  String     @id @default(uuid())
   tableId             String
-  table               Table     @relation(fields: [tableId], references: [id], onDelete: Cascade)
-  status              String    @default("ACTIVE") // ACTIVE, BILLING, CLOSED
-  sessionToken        String    @unique
-  partySize           Int?      // Total guests (e.g. 4)
-  vegCount            Int?      // Vegetarian count (e.g. 2)
-  nonVegCount         Int?      // Non-Vegetarian count (e.g. 2)
-  onboardingCompleted Boolean   @default(false)
+  table               Table      @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  status              String     @default("ACTIVE") // ACTIVE, BILLING, CLOSED
+  sessionToken        String     @unique
+  livekitRoomName     String?
+  partySize           Int?       // Total guests (e.g. 4)
+  vegCount            Int?       // Vegetarian count (e.g. 2)
+  nonVegCount         Int?       // Non-Vegetarian count (e.g. 2)
+  onboardingCompleted Boolean    @default(false)
+  cartItems           CartItem[]
   orders              Order[]
   bills               Bill[]
-  createdAt           DateTime  @default(now())
+  createdAt           DateTime   @default(now())
   closedAt            DateTime?
+}
+
+model CartItem {
+  id               String         @id @default(uuid())
+  sessionId        String
+  session          Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  menuItemId       String
+  menuItem         MenuItem       @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  portionVariantId String
+  portionVariant   PortionVariant @relation(fields: [portionVariantId], references: [id], onDelete: Cascade)
+  quantity         Int            @default(1)
+  customNotes      String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([sessionId])
 }
 
 model Category {
@@ -81,6 +99,7 @@ model MenuItem {
   stockQuantity  Int             @default(50) // Coke = 0 for out-of-stock demo
   suggestedAlts  String?         // Comma-separated recommended dish names when out-of-stock
   variants       PortionVariant[]
+  cartItems      CartItem[]
   orderItems     OrderItem[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
@@ -98,18 +117,20 @@ model PortionVariant {
   servesMax    Int         @default(2)
   calories     Int?
   stockCount   Int         @default(50)
+  cartItems    CartItem[]
   orderItems   OrderItem[]
 }
 
 model Order {
-  id          String       @id @default(uuid())
-  sessionId   String
-  session     Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  orderSeq    Int          @default(1)
-  status      String       @default("PLACED") // PLACED, PREPARING, SERVING_NOW, SERVED, CANCELLED
-  items       OrderItem[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id             String       @id @default(uuid())
+  sessionId      String
+  session        Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  orderSeq       Int          @default(1)
+  idempotencyKey String?      @unique
+  status         String       @default("PLACED") // PLACED, PREPARING, SERVING_NOW, SERVED, CANCELLED
+  items          OrderItem[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 }
 
 model OrderItem {

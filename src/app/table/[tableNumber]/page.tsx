@@ -23,7 +23,7 @@ import { CartDrawer } from "@/components/CartDrawer";
 import { BillModal } from "@/components/BillModal";
 import { ServingNotification } from "@/components/ServingNotification";
 import { CartItem } from "@/lib/types";
-import { useOpenAIRealtime } from "@/hooks/useOpenAIRealtime";
+import { useLiveKitVoiceAgent } from "@/hooks/useLiveKitVoiceAgent";
 
 function TableOrderingContent() {
   const params = useParams();
@@ -97,6 +97,10 @@ function TableOrderingContent() {
       setRestaurant(data.restaurant);
       setSession(data.session);
 
+      if (data.session?.cart && Array.isArray(data.session.cart)) {
+        setCart(data.session.cart);
+      }
+
       if (data.session?.orders) {
         setConfirmedOrders(data.session.orders);
 
@@ -137,11 +141,9 @@ function TableOrderingContent() {
     }
   };
 
+  // Note: polling interval is wired below only when LiveKit real-time room is disconnected.
   useEffect(() => {
     fetchSessionData();
-    // Poll every 5 seconds for waiter status changes ("Serving this now")
-    const interval = setInterval(fetchSessionData, 5000);
-    return () => clearInterval(interval);
   }, [tableNumber, timestamp, signature]);
 
   // 2. Browser Speech Synthesis (Agent Speaking Voice)
@@ -218,15 +220,11 @@ function TableOrderingContent() {
         }
       }
 
-      // Handle Out of Stock Alert (e.g. Coke)
+      // Handle Out of Stock Alert
       if (data.actionTaken === "OUT_OF_STOCK_ALERT") {
         setOutOfStockData({
-          requestedItem: "Coca Cola (Can 330ml)",
-          alternatives: [
-            { id: "alt-1", name: "Thums Up (Charged 330ml)", variants: [{ name: "Can", price: 60 }] },
-            { id: "alt-2", name: "Fresh Lime Soda", variants: [{ name: "Glass", price: 80 }] },
-            { id: "alt-3", name: "Sprite (Can 330ml)", variants: [{ name: "Can", price: 60 }] },
-          ],
+          requestedItem: data.outOfStockItems?.[0] || "Requested item",
+          alternatives: data.alternativeItems || [],
         });
       }
 
@@ -373,55 +371,113 @@ function TableOrderingContent() {
     }
   };
 
-  // 5. Card Selection from Disambiguation Carousel
-  const handleSelectSuggestedItem = (dish: any, variant: any) => {
-    const newItem: CartItem = {
-      menuItemId: dish.id,
-      dishName: dish.name,
-      portionVariantId: variant.id || dish.variants[0]?.id,
-      variantName: variant.variantName || variant.name || "Regular",
-      unitPrice: variant.price,
-      quantity: 1,
-      totalPrice: variant.price,
-      dietary: dish.dietary || "NON_VEG",
-    };
+  // 5. Card Selection from Disambiguation Carousel (persisted in DB + synced to LiveKit)
+  const handleSelectSuggestedItem = async (dish: any, variant: any) => {
+    const variantId = variant?.id || dish.variants?.[0]?.id;
+    const variantLabel = variant?.variantName || variant?.name || "Regular";
 
-    setCart((prev) => [...prev, newItem]);
-    setCaption(`Added ${newItem.variantName} ${newItem.dishName} to your order.`);
-    speakText(`Added ${newItem.variantName} ${newItem.dishName}.`);
+    try {
+      const res = await fetch("/api/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tableNumber,
+          menuItemId: dish.id,
+          portionVariantId: variantId,
+          quantity: 1,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.updatedCart) {
+        setCart(data.updatedCart);
+        void livekitVoice.notifyCartSync(`Added 1x ${dish.name} (${variantLabel}) via UI`);
+      } else {
+        alert(data.error || "Failed to add item");
+        return;
+      }
+    } catch (err) {
+      console.error("Failed to add suggested item:", err);
+      return;
+    }
+
+    setCaption(`Added ${variantLabel} ${dish.name} to your order.`);
+    if (!livekitVoice.isConnected) {
+      speakText(`Added ${variantLabel} ${dish.name}.`);
+    }
     setSuggestedCards([]);
   };
 
-  // 6. Out of Stock Alternative Selection
-  const handleSelectAlternative = (alt: any) => {
-    const variant = alt.variants[0];
-    const newItem: CartItem = {
-      menuItemId: alt.id,
-      dishName: alt.name,
-      portionVariantId: alt.id,
-      variantName: variant.name || "Can",
-      unitPrice: variant.price,
-      quantity: 1,
-      totalPrice: variant.price,
-      dietary: "VEG",
-    };
+  // 6. Out of Stock Alternative Selection (fixed variant ID + DB cart persistence)
+  const handleSelectAlternative = async (alt: any) => {
+    const variant = alt.variants?.[0];
+    const variantId = variant?.id;
 
-    setCart((prev) => [...prev, newItem]);
+    try {
+      const res = await fetch("/api/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          variantId
+            ? {
+                tableNumber,
+                menuItemId: alt.id,
+                portionVariantId: variantId,
+                quantity: 1,
+              }
+            : {
+                tableNumber,
+                dishName: alt.name,
+                quantity: 1,
+              }
+        ),
+      });
+      const data = await res.json();
+      if (res.ok && data.updatedCart) {
+        setCart(data.updatedCart);
+        void livekitVoice.notifyCartSync(`Added alternative ${alt.name} via UI`);
+      } else {
+        alert(data.error || "Failed to add alternative");
+        return;
+      }
+    } catch (err) {
+      console.error("Failed to add alternative:", err);
+      return;
+    }
+
     setOutOfStockData(null);
     setCaption(`Added ${alt.name} to your order.`);
-    speakText(`Added ${alt.name}.`);
+    if (!livekitVoice.isConnected) {
+      speakText(`Added ${alt.name}.`);
+    }
   };
 
-  // 7. Cart Operations
-  const handleUpdateCartQty = (index: number, newQty: number) => {
-    if (newQty <= 0) {
-      setCart((prev) => prev.filter((_, i) => i !== index));
-    } else {
-      setCart((prev) =>
-        prev.map((item, i) =>
-          i === index ? { ...item, quantity: newQty, totalPrice: item.unitPrice * newQty } : item
-        )
-      );
+  // 7. Cart Operations (persisted in DB + synced to LiveKit)
+  const handleUpdateCartQty = async (index: number, newQty: number) => {
+    const target = cart[index];
+    if (!target) return;
+
+    try {
+      const res = await fetch("/api/cart", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tableNumber,
+          cartItemId: target.id,
+          dishName: target.dishName,
+          quantity: newQty,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.updatedCart) {
+        setCart(data.updatedCart);
+        void livekitVoice.notifyCartSync(
+          `Updated ${target.dishName} quantity to ${newQty} via UI`
+        );
+      } else if (data.message || data.error) {
+        alert(data.message || data.error);
+      }
+    } catch (err) {
+      console.error("Failed to update cart quantity:", err);
     }
   };
 
@@ -430,6 +486,9 @@ function TableOrderingContent() {
     setIsSubmittingOrder(true);
 
     try {
+      const idempotencyKey = `ui-${tableNumber}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -437,19 +496,24 @@ function TableOrderingContent() {
           tableNumber,
           sessionId: session?.id,
           items: cart,
+          idempotencyKey,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        alert(data.message || "Failed to place order");
+        alert(data.message || data.error || "Failed to place order");
         return;
       }
 
       setCart([]);
       setIsCartOpen(false);
       setCaption("Your order is confirmed and sent to the kitchen! We are preparing it now.");
-      speakText("Your order has been sent to the kitchen!");
+      if (!livekitVoice.isConnected) {
+        speakText("Your order has been sent to the kitchen!");
+      } else {
+        void livekitVoice.notifyCartSync("Customer confirmed and sent the order to the kitchen via UI");
+      }
       fetchSessionData();
     } catch (err) {
       console.error(err);
@@ -483,60 +547,81 @@ function TableOrderingContent() {
     }
   };
 
-  const cartRef = useRef<CartItem[]>(cart);
-  useEffect(() => {
-    cartRef.current = cart;
-  }, [cart]);
-
-  // Realtime Voice Assistant (Nira via OpenAI Realtime WebRTC)
-  const realtime = useOpenAIRealtime({
+  // LiveKit + OpenAI Realtime Voice Assistant
+  const livekitVoice = useLiveKitVoiceAgent({
     tableNumber,
-    currentCartRef: cartRef,
+    audioFeedbackEnabled,
     onCartUpdate: (updatedCart) => {
       setCart(updatedCart);
     },
-    onAction: (actionTaken, data) => {
-      if (actionTaken === "PARTY_PROFILE_UPDATED") {
-        fetchSessionData();
-      } else if (actionTaken === "SHOW_MENU_CARDS") {
-        if (data?.toolResult?.items && data.toolResult.items.length > 0) {
-          setSuggestedCards(data.toolResult.items);
-          setCarouselTitle("Recommended Dishes");
-        }
-      } else if (actionTaken === "OUT_OF_STOCK_ALERT") {
-        setOutOfStockData({
-          requestedItem: data?.toolResult?.requestedDish || "Item",
-          alternatives: data?.toolResult?.recommendedSpecialties || [],
-        });
+    onMenuCardsShown: (title, items) => {
+      if (items && items.length > 0) {
+        setSuggestedCards(items);
+        setCarouselTitle(title || "Recommended Dishes");
       }
+    },
+    onOutOfStockAlert: (requestedItem, alternatives) => {
+      setOutOfStockData({
+        requestedItem: requestedItem || "Item",
+        alternatives: alternatives || [],
+      });
+    },
+    onPartyProfileUpdated: () => {
+      fetchSessionData();
     },
     onOrderPlaced: () => {
       setCart([]);
       setConversationHistory([]);
       fetchSessionData();
     },
-    onBillGenerated: () => {
+    onBillRequested: (payload) => {
+      setBillData(payload);
+      setIsBillModalOpen(true);
       fetchSessionData();
-      handleOpenBill();
+    },
+    onItemServingNow: (ev) => {
+      if (ev.status === "SERVING_NOW") {
+        setServingAlert({
+          dishName: ev.dishName,
+          variantName: ev.variantName,
+          message: `Waiter is serving your ${ev.dishName} now!`,
+        });
+      }
+      fetchSessionData();
+    },
+    onBillPaid: () => {
+      fetchSessionData();
+    },
+    onReconnected: () => {
+      fetchSessionData();
     },
   });
 
-  const effectiveAgentState = realtime.isConnected ? realtime.agentState : agentState;
-  const effectiveCaption = realtime.isConnected ? realtime.liveCaption : caption;
+  // Only poll as a fallback when LiveKit real-time room is NOT connected
+  useEffect(() => {
+    if (livekitVoice.isConnected) return;
+    const interval = setInterval(fetchSessionData, 5000);
+    return () => clearInterval(interval);
+  }, [livekitVoice.isConnected, tableNumber, timestamp, signature]);
+
+  const effectiveAgentState = livekitVoice.isConnected ? livekitVoice.agentState : agentState;
+  const effectiveCaption = livekitVoice.isConnected ? livekitVoice.liveCaption : caption;
 
   const handleVoiceToggle = async () => {
-    // If Realtime is currently connected, tapping stops it
-    if (realtime.isConnected) {
-      realtime.stopSession();
+    const preferLegacy = process.env.NEXT_PUBLIC_VOICE_TRANSPORT === "legacy";
+
+    if (livekitVoice.isConnected) {
+      await livekitVoice.stopSession();
       return;
     }
 
-    // Attempt OpenAI Realtime WebRTC connection
-    const success = await realtime.startSession();
-    if (!success) {
-      // Fallback to browser SpeechRecognition if OpenAI key is not configured or offline
-      toggleListening();
+    if (!preferLegacy) {
+      const success = await livekitVoice.startSession();
+      if (success) return;
     }
+
+    // Fallback to browser SpeechRecognition + /api/agent/chat (Groq/xAI) if LiveKit is unavailable
+    toggleListening();
   };
 
   if (loading) {
@@ -632,18 +717,22 @@ function TableOrderingContent() {
 
       {/* 3. Main Center Content: Clean Voice-First Orb */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 max-w-lg mx-auto w-full">
-        {/* OpenAI Realtime Nira Indicator */}
-        {realtime.isConnected && (
+        {/* LiveKit + OpenAI Realtime Indicator */}
+        {livekitVoice.isConnected && (
           <div className="mb-3 px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-800/80 flex items-center gap-2 text-xs font-semibold text-emerald-400 backdrop-blur-md animate-in fade-in zoom-in duration-300">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>OpenAI Realtime • Voice: Nira</span>
+            <span>
+              {livekitVoice.isReconnecting
+                ? "Reconnecting Voice..."
+                : "LiveKit Voice • OpenAI Realtime"}
+            </span>
           </div>
         )}
 
         {/* Animated Audio Orb */}
         <AudioOrb
           state={effectiveAgentState}
-          isMuted={isMuted}
+          isMuted={livekitVoice.isConnected ? livekitVoice.isMuted : isMuted}
           onToggleMic={handleVoiceToggle}
           caption={effectiveCaption}
         />
@@ -719,8 +808,8 @@ function TableOrderingContent() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!textMessage.trim()) return;
-              if (realtime.isConnected) {
-                realtime.sendTextMessage(textMessage);
+              if (livekitVoice.isConnected) {
+                void livekitVoice.sendTextMessage(textMessage);
                 setTextMessage("");
                 return;
               }

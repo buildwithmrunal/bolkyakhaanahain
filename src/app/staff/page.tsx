@@ -24,7 +24,9 @@ export default function StaffPortalPage() {
   const fetchStaffData = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/staff?pin=${pin}`);
+      const res = await fetch("/api/staff", {
+        headers: { "x-staff-pin": pin },
+      });
       if (res.status === 401) {
         setIsAuthenticated(false);
         return;
@@ -56,7 +58,10 @@ export default function StaffPortalPage() {
     try {
       const res = await fetch("/api/staff", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-staff-pin": pin,
+        },
         body: JSON.stringify({ itemId, status: newStatus }),
       });
       if (res.ok) fetchStaffData();
@@ -69,7 +74,10 @@ export default function StaffPortalPage() {
     try {
       const res = await fetch("/api/staff", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-staff-pin": pin,
+        },
         body: JSON.stringify({ billId, markBillPaid: true, paymentMethod: "UPI" }),
       });
       if (res.ok) fetchStaffData();

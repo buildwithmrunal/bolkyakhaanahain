@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { verifyTableQrSignature } from "@/lib/security";
+import { getTableRoomName } from "@/lib/livekitEvents";
+import {
+  attachSessionCookie,
+  generateOpaqueSessionToken,
+  verifyTableQrSignature,
+} from "@/lib/security";
+import { getSessionCart } from "@/agent/tools";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
   req: NextRequest,
@@ -22,6 +30,7 @@ export async function GET(
           take: 1,
           include: {
             orders: {
+              orderBy: { createdAt: "asc" },
               include: {
                 items: {
                   include: {
@@ -31,7 +40,9 @@ export async function GET(
                 },
               },
             },
-            bills: true,
+            bills: {
+              orderBy: { createdAt: "desc" },
+            },
           },
         },
       },
@@ -41,19 +52,17 @@ export async function GET(
       return NextResponse.json({ error: "Table not found" }, { status: 404 });
     }
 
-    // Verify cryptographic signature
     const isValid = verifyTableQrSignature(tableNumber, table.qrSecretKey, timestamp, signature);
     if (!isValid) {
       return NextResponse.json({ error: "Invalid or expired table QR code" }, { status: 401 });
     }
 
-    // Find or create active session
     let session = table.sessions[0];
     if (!session) {
-      session = await prisma.session.create({
+      const created = await prisma.session.create({
         data: {
           tableId: table.id,
-          sessionToken: `sess-${tableNumber}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          sessionToken: generateOpaqueSessionToken(),
           status: "ACTIVE",
           partySize: table.capacity,
         },
@@ -71,9 +80,17 @@ export async function GET(
           bills: true,
         },
       });
+      const defaultRoom = getTableRoomName(table.tableNumber, created.id);
+      await prisma.session.update({
+        where: { id: created.id },
+        data: { livekitRoomName: defaultRoom },
+      });
+      session = { ...created, livekitRoomName: defaultRoom };
     }
 
-    return NextResponse.json({
+    const { cart } = await getSessionCart(session.id);
+
+    const response = NextResponse.json({
       table: {
         id: table.id,
         tableNumber: table.tableNumber,
@@ -93,15 +110,24 @@ export async function GET(
       session: {
         id: session.id,
         status: session.status,
-        sessionToken: session.sessionToken,
         partySize: session.partySize,
         vegCount: session.vegCount,
         nonVegCount: session.nonVegCount,
         onboardingCompleted: session.onboardingCompleted,
+        cart,
         orders: session.orders,
         bills: session.bills,
       },
     });
+
+    attachSessionCookie(response, req, {
+      sessionId: session.id,
+      sessionToken: session.sessionToken,
+      tableNumber: table.tableNumber,
+      issuedAt: Date.now(),
+    });
+
+    return response;
   } catch (error) {
     console.error("Table session lookup error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

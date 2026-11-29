@@ -30,6 +30,7 @@ export interface MenuItemDTO {
 }
 
 export interface CartItem {
+  id?: string;
   menuItemId: string;
   dishName: string;
   portionVariantId: string;

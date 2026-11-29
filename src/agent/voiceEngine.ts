@@ -16,7 +16,8 @@ export async function processCustomerSpeech(
   tableNumber: string,
   currentCart: any[] = [],
   publishData?: (payload: any) => Promise<void>,
-  conversationHistory: { role: "user" | "assistant"; content: string }[] = []
+  conversationHistory: { role: "user" | "assistant"; content: string }[] = [],
+  sessionId?: string
 ): Promise<{
   assistantResponse: string;
   updatedCart?: any[];
@@ -30,7 +31,8 @@ export async function processCustomerSpeech(
     tableNumber,
     currentCart,
     publishData,
-    conversationHistory
+    conversationHistory,
+    sessionId
   );
 
   if (liveAIResult) {

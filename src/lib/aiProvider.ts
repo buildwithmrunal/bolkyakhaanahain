@@ -5,6 +5,7 @@ import {
   handleCheckDishAvailability,
   handleQueryMenu,
   handleAddToCart,
+  handleUpdateCartItem,
   handleRemoveFromCart,
   handlePlaceOrder,
   handleRequestBill,
@@ -415,7 +416,8 @@ export async function runAIChatCompletion(
   tableNumber: string,
   currentCart: any[] = [],
   publishData?: (payload: any) => Promise<void>,
-  conversationHistory: { role: "user" | "assistant"; content: string }[] = []
+  conversationHistory: { role: "user" | "assistant"; content: string }[] = [],
+  sessionId?: string
 ): Promise<{
   assistantResponse: string;
   updatedCart?: any[];
@@ -426,7 +428,7 @@ export async function runAIChatCompletion(
   const ai = getAIClient();
   if (!ai) return null; // Fallback to dynamic local engine
 
-  const ctx: AgentContext = { tableNumber, publishData };
+  const ctx: AgentContext = { tableNumber, sessionId, publishData };
 
   // Fetch current live table & restaurant configuration
   const tableContext = await handleGetRestaurantInfo(ctx);
@@ -513,7 +515,7 @@ export async function runAIChatCompletion(
           toolResult = await handleCheckDishAvailability(ctx, args);
           if (!toolResult.inMenu) {
             actionTaken = "NOT_IN_MENU";
-          } else if (!toolResult.isAvailable) {
+          } else if (!toolResult.isAvailable && !toolResult.ambiguous) {
             actionTaken = "OUT_OF_STOCK_ALERT";
           }
         } else if (name === "queryMenu") {
@@ -524,20 +526,33 @@ export async function runAIChatCompletion(
           if (toolResult.outOfStock && (!toolResult.addedItems || toolResult.addedItems.length === 0)) {
             actionTaken = "OUT_OF_STOCK_ALERT";
           } else if (toolResult.success) {
-            if (toolResult.addedItems && toolResult.addedItems.length > 0) {
+            if (Array.isArray(toolResult.updatedCart)) {
+              updatedCart = toolResult.updatedCart;
+            } else if (toolResult.addedItems && toolResult.addedItems.length > 0) {
               updatedCart.push(...toolResult.addedItems);
             } else if (toolResult.addedItem) {
               updatedCart.push(toolResult.addedItem);
             }
             actionTaken = "CART_UPDATED";
           }
+        } else if (name === "updateCartItem") {
+          toolResult = await handleUpdateCartItem(ctx, args);
+          if (toolResult.success) {
+            if (Array.isArray(toolResult.updatedCart)) {
+              updatedCart = toolResult.updatedCart;
+            }
+            actionTaken = "CART_UPDATED";
+          }
         } else if (name === "removeFromCart") {
           toolResult = await handleRemoveFromCart(ctx, args, updatedCart);
           if (toolResult.success) {
+            if (Array.isArray(toolResult.updatedCart)) {
+              updatedCart = toolResult.updatedCart;
+            }
             actionTaken = "CART_UPDATED";
           }
         } else if (name === "placeOrder") {
-          toolResult = await handlePlaceOrder(ctx, updatedCart);
+          toolResult = await handlePlaceOrder(ctx, updatedCart, toolCall.id);
           if (toolResult.success) {
             placedOrder = true;
             updatedCart = [];
