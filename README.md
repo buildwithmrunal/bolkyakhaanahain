@@ -28,6 +28,7 @@ An enterprise, production-grade restaurant table ordering and billing applicatio
 - **ORM & Database**: Prisma 6 with SQLite (`dev.db`)
 - **Styling & UI**: Tailwind CSS 4, Framer Motion, Lucide Icons, Canvas Confetti
 - **Voice & Realtime**: Web Speech API with VAD continuous listening (1.6s natural pause threshold), WebRTC-ready via LiveKit
+- **Agent Voice Output**: Sarvam AI Text-to-Speech (Bulbul, natural human-sounding voice native to English, Hindi, and Marathi) — with automatic fallback to the browser's built-in voice if no API key is configured
 - **AI LLM Inference**: Fast sub-400ms inference via GroqCloud (`qwen/qwen3.8-27b`), xAI (`grok-2`), or OpenAI (`gpt-4o-mini`)
 
 ---
@@ -51,6 +52,13 @@ Copy `.env.example` to `.env`:
 cp .env.example .env
 ```
 Fill in your API keys (GroqCloud / xAI / OpenAI, LiveKit Cloud credentials).
+
+For a natural human voice instead of the robotic browser default, add a free Sarvam AI Text-to-Speech API key:
+1. Go to [dashboard.sarvam.ai](https://dashboard.sarvam.ai) and sign up.
+2. Open **API Keys** and create a new key.
+3. Paste it into `.env` as `SARVAM_API_KEY`.
+
+Sarvam's Bulbul voices are trained natively on Indian languages, so Hindi and Marathi come out more natural than a translated WaveNet voice. If `SARVAM_API_KEY` is left blank, the app automatically falls back to the browser's built-in voice.
 
 ### 4. Initialize Database & Seed 48 Regional Dishes
 ```bash

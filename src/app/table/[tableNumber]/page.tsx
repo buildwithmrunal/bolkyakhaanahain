@@ -70,6 +70,7 @@ function TableOrderingContent() {
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
   const isListeningRef = useRef<boolean>(false);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // 1. Fetch Table & Session Details
   const fetchSessionData = async () => {
@@ -140,12 +141,22 @@ function TableOrderingContent() {
     return () => clearInterval(interval);
   }, [tableNumber, timestamp, signature]);
 
-  // 2. Browser Speech Synthesis (Agent Speaking Voice)
-  const speakText = (text: string) => {
-    if (!audioFeedbackEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return;
+  // 2. Agent Speaking Voice: Sarvam AI TTS (natural Bulbul voice, native
+  // en-IN/hi-IN/mr-IN) with an automatic fallback to the browser's built-in
+  // speech synthesis if the API key is missing or the request fails.
+  const stopSpeaking = () => {
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.currentTime = 0;
+      currentAudioRef.current = null;
     }
-    window.speechSynthesis.cancel();
+    if (typeof window !== "undefined") {
+      window.speechSynthesis?.cancel();
+    }
+  };
+
+  const speakWithBrowserVoice = (text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
@@ -155,6 +166,46 @@ function TableOrderingContent() {
     utterance.onerror = () => setAgentState("idle");
 
     window.speechSynthesis.speak(utterance);
+  };
+
+  const speakText = async (text: string) => {
+    if (!audioFeedbackEnabled || typeof window === "undefined") return;
+
+    stopSpeaking();
+
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+
+      if (!res.ok) throw new Error("Sarvam TTS unavailable");
+
+      const data = await res.json();
+      const byteChars = atob(data.audio);
+      const byteNumbers = new Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: "audio/mpeg" });
+      const url = URL.createObjectURL(blob);
+
+      const audio = new Audio(url);
+      currentAudioRef.current = audio;
+      audio.onplay = () => setAgentState("speaking");
+      audio.onended = () => {
+        setAgentState("idle");
+        URL.revokeObjectURL(url);
+      };
+      audio.onerror = () => {
+        setAgentState("idle");
+        URL.revokeObjectURL(url);
+      };
+      await audio.play();
+    } catch (err) {
+      console.warn("Sarvam TTS failed, falling back to browser voice:", err);
+      speakWithBrowserVoice(text);
+    }
   };
 
   // 3. Process Input through Agent Brain
@@ -273,7 +324,7 @@ function TableOrderingContent() {
     }
 
     try {
-      window.speechSynthesis?.cancel();
+      stopSpeaking();
       accumulatedSpeechRef.current = "";
       if (silenceTimerRef.current) {
         clearTimeout(silenceTimerRef.current);
@@ -537,7 +588,7 @@ function TableOrderingContent() {
           <button
             onClick={() => {
               setAudioFeedbackEnabled(!audioFeedbackEnabled);
-              if (audioFeedbackEnabled) window.speechSynthesis?.cancel();
+              if (audioFeedbackEnabled) stopSpeaking();
             }}
             className="p-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white transition"
             title={audioFeedbackEnabled ? "Voice Output Active" : "Voice Output Muted"}
