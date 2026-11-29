@@ -573,24 +573,38 @@ Always prioritize order accuracy over conversational speed.`;
       { role: "user", content: userSpeech },
     ];
 
-    const { response, usedModel } = await createChatCompletionWithFailover(ai, {
-      model: ai.model,
-      messages,
-      tools: restaurantToolSchemas,
-      tool_choice: "auto",
-      temperature: 0.6,
-    });
-
-    const responseMessage = response.choices[0]?.message;
-    if (!responseMessage) return null;
-
     let updatedCart = [...currentCart];
     let placedOrder = false;
     let generatedBill: any = null;
     let actionTaken = "";
+    let finalSpeech = "";
 
-    // If the model called any tools
-    if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
+    // Allow a multi-step tool execution loop (up to 4 turns) so the agent can execute
+    // multiple sequential tool calls (e.g. adding 2 different dishes mentioned in one sentence)
+    // and then provide its final conversational response with full schema awareness.
+    let currentModel = ai.model;
+    const maxToolTurns = 4;
+
+    for (let turn = 0; turn < maxToolTurns; turn++) {
+      const { response, usedModel } = await createChatCompletionWithFailover(ai, {
+        model: currentModel,
+        messages,
+        tools: restaurantToolSchemas,
+        tool_choice: "auto",
+        temperature: 0.6,
+      });
+
+      currentModel = usedModel;
+      const responseMessage = response.choices[0]?.message;
+      if (!responseMessage) break;
+
+      // If the model did NOT call any tools, it has produced its final conversational speech response!
+      if (!responseMessage.tool_calls || responseMessage.tool_calls.length === 0) {
+        finalSpeech = responseMessage.content || "Sure! I have updated your table order.";
+        break;
+      }
+
+      // If the model called tools, execute them and append to messages for the next step in the loop
       messages.push(responseMessage);
 
       for (const toolCall of responseMessage.tool_calls) {
@@ -648,25 +662,14 @@ Always prioritize order accuracy over conversational speed.`;
           content: JSON.stringify(toolResult),
         });
       }
+    }
 
-      // Second turn: get the model's final conversational speech response
-      const { response: followUp } = await createChatCompletionWithFailover(ai, {
-        model: usedModel || ai.model,
-        messages,
-      });
-
-      const finalSpeech = followUp.choices[0]?.message?.content || "I have updated your table order.";
-      return {
-        assistantResponse: finalSpeech,
-        updatedCart,
-        placedOrder,
-        generatedBill,
-        actionTaken,
-      };
+    if (!finalSpeech) {
+      finalSpeech = "Sure! I have updated your table order.";
     }
 
     return {
-      assistantResponse: responseMessage.content || "How may I assist you with your dining today?",
+      assistantResponse: finalSpeech,
       updatedCart,
       placedOrder,
       generatedBill,
