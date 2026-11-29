@@ -13,27 +13,55 @@ import {
 
 /**
  * Returns an OpenAI-compatible client auto-configured for:
- * 1. GroqCloud (keys starting with gsk_ e.g. LPU fast inference)
- * 2. xAI Grok (keys starting with xai-)
+ * 1. xAI Grok (keys starting with xai-)
+ * 2. GroqCloud (keys starting with gsk_ e.g. LPU fast inference)
  * 3. OpenAI (keys starting with sk-)
  */
 export function getAIClient(): { client: OpenAI; model: string; provider: string } | null {
-  const customKey = (process.env.GROQ_API_KEY || process.env.XAI_API_KEY || process.env.OPENAI_API_KEY || "").trim();
+  const xaiKey = (process.env.XAI_API_KEY || "").trim();
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  const openaiKey = (process.env.OPENAI_API_KEY || "").trim();
+  const fallbackKey = xaiKey || groqKey || openaiKey;
 
-  if (!customKey || customKey.includes("placeholder") || customKey === "") {
+  if (!fallbackKey || fallbackKey.includes("placeholder") || fallbackKey === "") {
     return null;
   }
 
-  // 1. Auto-detect GroqCloud (starts with 'gsk_')
-  if (customKey.startsWith("gsk_")) {
-    const groqModel =
-      process.env.AI_MODEL && process.env.AI_MODEL !== "grok-2"
-        ? process.env.AI_MODEL
-        : "qwen/qwen3.8-27b";
+  // 1. Auto-detect xAI Grok (starts with 'xai-')
+  if (xaiKey.startsWith("xai-") || fallbackKey.startsWith("xai-")) {
+    const key = xaiKey.startsWith("xai-") ? xaiKey : fallbackKey;
+    const model = process.env.AI_MODEL && process.env.AI_MODEL.startsWith("grok")
+      ? process.env.AI_MODEL
+      : "grok-2";
 
     return {
       client: new OpenAI({
-        apiKey: customKey,
+        apiKey: key,
+        baseURL: process.env.XAI_BASE_URL || "https://api.x.ai/v1",
+      }),
+      model,
+      provider: "xai",
+    };
+  }
+
+  // 2. Auto-detect GroqCloud (starts with 'gsk_')
+  const activeGroqKey = groqKey.startsWith("gsk_")
+    ? groqKey
+    : fallbackKey.startsWith("gsk_")
+    ? fallbackKey
+    : "";
+
+  if (activeGroqKey) {
+    const requestedModel = process.env.AI_MODEL;
+    // Default to 'openai/gpt-oss-120b' on Groq to prevent 429 TPD limits on qwen
+    const groqModel =
+      requestedModel && requestedModel !== "grok-2" && requestedModel !== "qwen/qwen3.8-27b"
+        ? requestedModel
+        : "openai/gpt-oss-120b";
+
+    return {
+      client: new OpenAI({
+        apiKey: activeGroqKey,
         baseURL: "https://api.groq.com/openai/v1",
       }),
       model: groqModel,
@@ -41,23 +69,17 @@ export function getAIClient(): { client: OpenAI; model: string; provider: string
     };
   }
 
-  // 2. Auto-detect xAI Grok (starts with 'xai-')
-  if (customKey.startsWith("xai-")) {
-    return {
-      client: new OpenAI({
-        apiKey: customKey,
-        baseURL: process.env.XAI_BASE_URL || "https://api.x.ai/v1",
-      }),
-      model: process.env.AI_MODEL || "grok-2",
-      provider: "xai",
-    };
-  }
-
   // 3. Auto-detect OpenAI (starts with 'sk-')
-  if (customKey.startsWith("sk-")) {
+  const activeOpenaiKey = openaiKey.startsWith("sk-")
+    ? openaiKey
+    : fallbackKey.startsWith("sk-")
+    ? fallbackKey
+    : "";
+
+  if (activeOpenaiKey) {
     return {
       client: new OpenAI({
-        apiKey: customKey,
+        apiKey: activeOpenaiKey,
       }),
       model: process.env.AI_MODEL || "gpt-4o-mini",
       provider: "openai",
@@ -67,12 +89,58 @@ export function getAIClient(): { client: OpenAI; model: string; provider: string
   // Fallback for custom endpoints
   return {
     client: new OpenAI({
-      apiKey: customKey,
+      apiKey: fallbackKey,
       baseURL: process.env.XAI_BASE_URL || "https://api.groq.com/openai/v1",
     }),
-    model: process.env.AI_MODEL || "qwen/qwen3.8-27b",
+    model: process.env.AI_MODEL || "openai/gpt-oss-120b",
     provider: "custom",
   };
+}
+
+/**
+ * Resilient Chat Completion with Automatic Model Failover
+ * If a model encounters a 429 Rate Limit error, it automatically falls back
+ * to the next high-capacity alternative model seamlessly.
+ */
+async function createChatCompletionWithFailover(
+  ai: { client: OpenAI; model: string; provider: string },
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+): Promise<{ response: OpenAI.Chat.Completions.ChatCompletion; usedModel: string }> {
+  const groqFallbackModels = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
+  let candidateModels = [ai.model];
+
+  if (ai.provider === "groq") {
+    for (const m of groqFallbackModels) {
+      if (!candidateModels.includes(m)) candidateModels.push(m);
+    }
+  }
+
+  let lastError: any = null;
+
+  for (const model of candidateModels) {
+    try {
+      const response = await ai.client.chat.completions.create({
+        ...params,
+        model,
+      });
+      return { response, usedModel: model };
+    } catch (err: any) {
+      lastError = err;
+      const isRateLimit =
+        err?.status === 429 ||
+        err?.code === "rate_limit_exceeded" ||
+        err?.message?.includes("Rate limit");
+
+      if (isRateLimit && candidateModels.length > 1) {
+        const nextModel = candidateModels.find((m) => m !== model);
+        console.warn(`[AI Failover] Model '${model}' hit 429 Rate Limit. Seamlessly falling back to '${nextModel}'...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
 }
 
 // Streamlined Autonomous Tool schemas for Trilingual Agent
@@ -505,7 +573,7 @@ Always prioritize order accuracy over conversational speed.`;
       { role: "user", content: userSpeech },
     ];
 
-    const response = await ai.client.chat.completions.create({
+    const { response, usedModel } = await createChatCompletionWithFailover(ai, {
       model: ai.model,
       messages,
       tools: restaurantToolSchemas,
@@ -582,8 +650,8 @@ Always prioritize order accuracy over conversational speed.`;
       }
 
       // Second turn: get the model's final conversational speech response
-      const followUp = await ai.client.chat.completions.create({
-        model: ai.model,
+      const { response: followUp } = await createChatCompletionWithFailover(ai, {
+        model: usedModel || ai.model,
         messages,
       });
 
