@@ -428,11 +428,18 @@ export default defineAgent({
 
     session.on(AgentSessionEventTypes.Error, (ev) => {
       console.error(`[VoiceWorker Error] table=${tableNumber}`, ev.error);
-      const rawErr = ev.error as unknown as { message?: string; error?: { message?: string } };
+      const rawErr = ev.error as unknown as {
+        message?: string;
+        recoverable?: boolean;
+        error?: { message?: string; code?: string; body?: { message?: string; code?: string } };
+      };
       const errorMsg =
         ev.error instanceof Error
           ? ev.error.message
-          : rawErr?.error?.message || rawErr?.message || "Voice connection interrupted";
+          : rawErr?.error?.body?.message ||
+            rawErr?.error?.message ||
+            rawErr?.message ||
+            "Voice connection interrupted";
       void publishUiEvent({
         type: "TOOL_EXECUTION_FAILED",
         callId: "realtime-session",
@@ -440,6 +447,32 @@ export default defineAgent({
         error: errorMsg,
         ts: Date.now(),
       });
+      if (rawErr?.recoverable === false) {
+        void shutdownGracefully("realtime_error", `OpenAI Realtime error: ${errorMsg}`);
+      }
+    });
+
+    session.on(AgentSessionEventTypes.Close, (ev) => {
+      if (ev.error && !closing) {
+        const rawErr = ev.error as unknown as {
+          message?: string;
+          error?: { message?: string; body?: { message?: string } };
+        };
+        const errorMsg =
+          ev.error instanceof Error
+            ? ev.error.message
+            : rawErr?.error?.body?.message ||
+              rawErr?.error?.message ||
+              rawErr?.message ||
+              "Voice session closed unexpectedly";
+        console.error(`[VoiceWorker Closed With Error] table=${tableNumber}:`, errorMsg);
+        void publishUiEvent({
+          type: "SESSION_IDLE_CLOSED",
+          reason: "realtime_error",
+          message: `Voice stopped: ${errorMsg}`,
+          ts: Date.now(),
+        });
+      }
     });
 
     const onRoomData = (

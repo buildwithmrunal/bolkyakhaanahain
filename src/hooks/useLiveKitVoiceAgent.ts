@@ -63,6 +63,7 @@ export function useLiveKitVoiceAgent({
 
   const roomRef = useRef<Room | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const agentJoinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const callbacksRef = useRef({
     onCartUpdate,
     onMenuCardsShown,
@@ -107,6 +108,10 @@ export function useLiveKitVoiceAgent({
   }, [audioFeedbackEnabled]);
 
   const cleanup = useCallback(async () => {
+    if (agentJoinTimerRef.current) {
+      clearTimeout(agentJoinTimerRef.current);
+      agentJoinTimerRef.current = null;
+    }
     const room = roomRef.current;
     roomRef.current = null;
     if (room) {
@@ -180,6 +185,7 @@ export function useLiveKitVoiceAgent({
           break;
         case "TOOL_EXECUTION_FAILED":
           setErrorMessage(event.error);
+          setLiveCaption(`Voice error: ${event.error}`);
           break;
         case "SESSION_IDLE_CLOSED":
           setLiveCaption(event.message);
@@ -234,7 +240,17 @@ export function useLiveKitVoiceAgent({
       audioEl.autoplay = true;
       audioEl.muted = !audioFeedbackEnabled;
       audioEl.setAttribute("playsinline", "true");
+      audioEl.style.display = "none";
+      document.body.appendChild(audioEl);
       audioElRef.current = audioEl;
+
+      room.on(RoomEvent.ParticipantConnected, () => {
+        if (agentJoinTimerRef.current) {
+          clearTimeout(agentJoinTimerRef.current);
+          agentJoinTimerRef.current = null;
+        }
+        setLiveCaption("Waiter joined! Speak naturally in Hindi, Hinglish, English, or Marathi.");
+      });
 
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind === Track.Kind.Audio && audioElRef.current) {
@@ -321,8 +337,12 @@ export function useLiveKitVoiceAgent({
 
       setIsConnected(true);
       setIsMuted(false);
-      setAgentState("listening");
-      setLiveCaption("Connected! Speak naturally in Hindi, Hinglish, English, or Marathi.");
+      setAgentState(room.remoteParticipants.size > 0 ? "listening" : "thinking");
+      setLiveCaption(
+        room.remoteParticipants.size > 0
+          ? "Waiter joined! Speak naturally in Hindi, Hinglish, English, or Marathi."
+          : "Connected to table room. Waiting for voice waiter to join..."
+      );
 
       // Check if an agent participant is already present with an attribute state
       room.remoteParticipants.forEach((p: RemoteParticipant) => {
@@ -331,6 +351,17 @@ export function useLiveKitVoiceAgent({
           setAgentState(s);
         }
       });
+
+      if (room.remoteParticipants.size === 0) {
+        agentJoinTimerRef.current = setTimeout(() => {
+          if (roomRef.current && roomRef.current.remoteParticipants.size === 0) {
+            setErrorMessage("Voice worker did not join the room. Check agent_worker logs.");
+            setLiveCaption(
+              "Waiter did not join yet. Check Docker agent_worker logs or OpenAI billing."
+            );
+          }
+        }, 10000);
+      }
 
       return true;
     } catch (err: unknown) {
