@@ -58,13 +58,44 @@ async function runTestSuite() {
     res1.assistantResponse.toLowerCase().includes("anything else") ||
     res1.assistantResponse.toLowerCase().includes("or kuch") ||
     res1.assistantResponse.toLowerCase().includes("काही");
+  const recitesDishName1 = res1.assistantResponse.toLowerCase().includes("chicken tikka");
 
   console.log(`[VERIFY 1.1] Does NOT repeat hotel name: ${!mentionsHotelName1 ? "PASS" : "FAIL"}`);
   console.log(`[VERIFY 1.2] Casual confirmation & asks 'anything else?': ${asksAnythingElse1 ? "PASS" : "FAIL"}`);
+  console.log(`[VERIFY 1.3] Ultra-short reply (does NOT recite dish name back): ${!recitesDishName1 ? "PASS" : "FAIL"}`);
   console.log(`[Cart]:`, currentCart.map(c => `${c.quantity}x ${c.dishName}`));
   console.log();
 
-  await new Promise((r) => setTimeout(r, 3000));
+  await new Promise((r) => setTimeout(r, 2000));
+
+  // --------------------------------------------------------------------------
+  // TEST 1B: BATCH MULTI-ITEM ORDERING IN A SINGLE SPEECH
+  // --------------------------------------------------------------------------
+  console.log("------------------------------------------------------------------");
+  console.log("TEST 1B: Batch Multi-Item Ordering ('two butter naan and one thums up')");
+  console.log("------------------------------------------------------------------");
+  const speech1b = "two butter naan and one thums up";
+  console.log(`[User Speech]: "${speech1b}"`);
+
+  const res1b = await processCustomerSpeech(speech1b, tableNumber, currentCart, undefined, history);
+  console.log(`[Agent Speech]: "${res1b.assistantResponse}"`);
+  console.log(`[Action Taken]: ${res1b.actionTaken || "NONE"}`);
+
+  if (res1b.updatedCart) currentCart = res1b.updatedCart;
+  history.push({ role: "user", content: speech1b });
+  history.push({ role: "assistant", content: res1b.assistantResponse });
+
+  const hasNaan = currentCart.some(i => i.dishName.toLowerCase().includes("naan"));
+  const hasThumsUp = currentCart.some(i => i.dishName.toLowerCase().includes("thums up"));
+  const recitesDishName1b = res1b.assistantResponse.toLowerCase().includes("butter naan");
+
+  console.log(`[VERIFY 1B.1] Added Butter Naan to cart: ${hasNaan ? "PASS" : "FAIL"}`);
+  console.log(`[VERIFY 1B.2] Added Thums Up to cart in same turn: ${hasThumsUp ? "PASS" : "FAIL"}`);
+  console.log(`[VERIFY 1B.3] Ultra-short reply (does NOT recite dishes back): ${!recitesDishName1b ? "PASS" : "FAIL"}`);
+  console.log(`[Cart]:`, currentCart.map(c => `${c.quantity}x ${c.dishName}`));
+  console.log();
+
+  await new Promise((r) => setTimeout(r, 2000));
 
   // --------------------------------------------------------------------------
   // TEST 2: DISH INQUIRY ("How is this item?") -> GIVES DETAILS ONLY WHEN ASKED
