@@ -23,6 +23,7 @@ import { CartDrawer } from "@/components/CartDrawer";
 import { BillModal } from "@/components/BillModal";
 import { ServingNotification } from "@/components/ServingNotification";
 import { CartItem } from "@/lib/types";
+import { useOpenAIRealtime } from "@/hooks/useOpenAIRealtime";
 
 function TableOrderingContent() {
   const params = useParams();
@@ -482,6 +483,62 @@ function TableOrderingContent() {
     }
   };
 
+  const cartRef = useRef<CartItem[]>(cart);
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+
+  // Realtime Voice Assistant (Nira via OpenAI Realtime WebRTC)
+  const realtime = useOpenAIRealtime({
+    tableNumber,
+    currentCartRef: cartRef,
+    onCartUpdate: (updatedCart) => {
+      setCart(updatedCart);
+    },
+    onAction: (actionTaken, data) => {
+      if (actionTaken === "PARTY_PROFILE_UPDATED") {
+        fetchSessionData();
+      } else if (actionTaken === "SHOW_MENU_CARDS") {
+        if (data?.toolResult?.items && data.toolResult.items.length > 0) {
+          setSuggestedCards(data.toolResult.items);
+          setCarouselTitle("Recommended Dishes");
+        }
+      } else if (actionTaken === "OUT_OF_STOCK_ALERT") {
+        setOutOfStockData({
+          requestedItem: data?.toolResult?.requestedDish || "Item",
+          alternatives: data?.toolResult?.recommendedSpecialties || [],
+        });
+      }
+    },
+    onOrderPlaced: () => {
+      setCart([]);
+      setConversationHistory([]);
+      fetchSessionData();
+    },
+    onBillGenerated: () => {
+      fetchSessionData();
+      handleOpenBill();
+    },
+  });
+
+  const effectiveAgentState = realtime.isConnected ? realtime.agentState : agentState;
+  const effectiveCaption = realtime.isConnected ? realtime.liveCaption : caption;
+
+  const handleVoiceToggle = async () => {
+    // If Realtime is currently connected, tapping stops it
+    if (realtime.isConnected) {
+      realtime.stopSession();
+      return;
+    }
+
+    // Attempt OpenAI Realtime WebRTC connection
+    const success = await realtime.startSession();
+    if (!success) {
+      // Fallback to browser SpeechRecognition if OpenAI key is not configured or offline
+      toggleListening();
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-neutral-950 flex flex-col items-center justify-center text-white px-4 text-center">
@@ -575,12 +632,20 @@ function TableOrderingContent() {
 
       {/* 3. Main Center Content: Clean Voice-First Orb */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 max-w-lg mx-auto w-full">
+        {/* OpenAI Realtime Nira Indicator */}
+        {realtime.isConnected && (
+          <div className="mb-3 px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-800/80 flex items-center gap-2 text-xs font-semibold text-emerald-400 backdrop-blur-md animate-in fade-in zoom-in duration-300">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>OpenAI Realtime • Voice: Nira</span>
+          </div>
+        )}
+
         {/* Animated Audio Orb */}
         <AudioOrb
-          state={agentState}
+          state={effectiveAgentState}
           isMuted={isMuted}
-          onToggleMic={toggleListening}
-          caption={caption}
+          onToggleMic={handleVoiceToggle}
+          caption={effectiveCaption}
         />
 
         {/* Dynamic Disambiguation Dish Cards */}
@@ -653,8 +718,15 @@ function TableOrderingContent() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSendMessage(textMessage);
+              if (!textMessage.trim()) return;
+              if (realtime.isConnected) {
+                realtime.sendTextMessage(textMessage);
+                setTextMessage("");
+                return;
+              }
+              const msg = textMessage;
               setTextMessage("");
+              handleSendMessage(msg);
             }}
             className="w-full mt-4 flex gap-2"
           >

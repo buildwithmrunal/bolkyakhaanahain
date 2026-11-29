@@ -255,6 +255,18 @@ const restaurantToolSchemas: OpenAI.Chat.Completions.ChatCompletionTool[] = [
 ];
 
 /**
+ * Format tool schemas for OpenAI Realtime API (which expects name, description, parameters at top level)
+ */
+export function getRealtimeToolSchemas() {
+  return (restaurantToolSchemas as OpenAI.Chat.Completions.ChatCompletionFunctionTool[]).map((t) => ({
+    type: "function" as const,
+    name: t.function.name,
+    description: t.function.description,
+    parameters: t.function.parameters,
+  }));
+}
+
+/**
  * Invariant Static System Prompt for High-Performance KV Prompt Caching.
  * This string NEVER changes across tables, carts, or sessions, allowing Groq/OpenAI/Anthropic
  * to cache the prefix attention state and eliminate re-computation of base tokens on every turn.
