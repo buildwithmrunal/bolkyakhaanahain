@@ -73,7 +73,6 @@ function TableOrderingContent() {
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
   const isListeningRef = useRef<boolean>(false);
-  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // 1. Fetch Table & Session Details
   const fetchSessionData = async () => {
@@ -124,7 +123,7 @@ function TableOrderingContent() {
           try {
             const snapshot = JSON.parse(unpaidBill.invoiceSnapshot);
             setBillData({ bill: unpaidBill, snapshot });
-          } catch {}
+          } catch { }
         }
       }
     } catch (err) {
@@ -144,22 +143,12 @@ function TableOrderingContent() {
     return () => clearInterval(interval);
   }, [tableNumber, timestamp, signature]);
 
-  // 2. Agent Speaking Voice: Sarvam AI TTS (natural Bulbul voice, native
-  // en-IN/hi-IN/mr-IN) with an automatic fallback to the browser's built-in
-  // speech synthesis if the API key is missing or the request fails.
-  const stopSpeaking = () => {
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-      currentAudioRef.current.currentTime = 0;
-      currentAudioRef.current = null;
+  // 2. Browser Speech Synthesis (Agent Speaking Voice)
+  const speakText = (text: string) => {
+    if (!audioFeedbackEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
     }
-    if (typeof window !== "undefined") {
-      window.speechSynthesis?.cancel();
-    }
-  };
-
-  const speakWithBrowserVoice = (text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = 1.0;
     utterance.pitch = 1.0;
@@ -169,46 +158,6 @@ function TableOrderingContent() {
     utterance.onerror = () => setAgentState("idle");
 
     window.speechSynthesis.speak(utterance);
-  };
-
-  const speakText = async (text: string) => {
-    if (!audioFeedbackEnabled || typeof window === "undefined") return;
-
-    stopSpeaking();
-
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-
-      if (!res.ok) throw new Error("Sarvam TTS unavailable");
-
-      const data = await res.json();
-      const byteChars = atob(data.audio);
-      const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: "audio/mpeg" });
-      const url = URL.createObjectURL(blob);
-
-      const audio = new Audio(url);
-      currentAudioRef.current = audio;
-      audio.onplay = () => setAgentState("speaking");
-      audio.onended = () => {
-        setAgentState("idle");
-        URL.revokeObjectURL(url);
-      };
-      audio.onerror = () => {
-        setAgentState("idle");
-        URL.revokeObjectURL(url);
-      };
-      await audio.play();
-    } catch (err) {
-      console.warn("Sarvam TTS failed, falling back to browser voice:", err);
-      speakWithBrowserVoice(text);
-    }
   };
 
   // 3. Process Input through Agent Brain
@@ -309,7 +258,7 @@ function TableOrderingContent() {
 
     try {
       recognitionRef.current?.stop();
-    } catch {}
+    } catch { }
 
     const textToSubmit = accumulatedSpeechRef.current.trim();
     // Ignore accidental clicks, stray audio pops, or pure punctuation
@@ -342,7 +291,7 @@ function TableOrderingContent() {
     }
 
     try {
-      stopSpeaking();
+      window.speechSynthesis?.cancel();
       accumulatedSpeechRef.current = "";
       if (silenceTimerRef.current) {
         clearTimeout(silenceTimerRef.current);
@@ -606,7 +555,7 @@ function TableOrderingContent() {
           <button
             onClick={() => {
               setAudioFeedbackEnabled(!audioFeedbackEnabled);
-              if (audioFeedbackEnabled) stopSpeaking();
+              if (audioFeedbackEnabled) window.speechSynthesis?.cancel();
             }}
             className="p-2 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white transition"
             title={audioFeedbackEnabled ? "Voice Output Active" : "Voice Output Muted"}
@@ -685,11 +634,10 @@ function TableOrderingContent() {
                     )}
                   </div>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                      item.status === "SERVING_NOW"
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${item.status === "SERVING_NOW"
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                         : "bg-amber-500/10 text-amber-300 border border-amber-500/20"
-                    }`}
+                      }`}
                   >
                     {item.status === "SERVING_NOW" ? "Serving Now" : item.status}
                   </span>
@@ -741,11 +689,10 @@ function TableOrderingContent() {
           {/* View Order Cart Button */}
           <button
             onClick={() => setIsCartOpen(true)}
-            className={`flex-1 py-3 px-4 rounded-2xl font-bold text-xs flex items-center justify-between border transition cursor-pointer ${
-              totalCartCount > 0
+            className={`flex-1 py-3 px-4 rounded-2xl font-bold text-xs flex items-center justify-between border transition cursor-pointer ${totalCartCount > 0
                 ? "bg-neutral-900 border-amber-500/50 text-white shadow-lg shadow-amber-500/10"
                 : "bg-neutral-900 border-neutral-800 text-neutral-400"
-            }`}
+              }`}
           >
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4 text-amber-400" />
@@ -759,11 +706,10 @@ function TableOrderingContent() {
           {/* Generate Bill Button (Available once order is placed) */}
           <button
             onClick={handleOpenBill}
-            className={`py-3 px-4 rounded-2xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${
-              allConfirmedItems.length > 0
+            className={`py-3 px-4 rounded-2xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${allConfirmedItems.length > 0
                 ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20"
                 : "bg-neutral-900 border border-neutral-800 text-neutral-500 opacity-60"
-            }`}
+              }`}
           >
             <Receipt className="w-4 h-4" />
             <span>Generate Bill</span>
