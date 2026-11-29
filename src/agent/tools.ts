@@ -98,7 +98,7 @@ export async function handleSetPartyProfile(
   };
 }
 
-function matchMenuItem(item: any, query: string): boolean {
+export function matchMenuItem(item: any, query: string): boolean {
   const q = query.toLowerCase().trim();
   const name = item.name.toLowerCase();
   const tags = (item.tags || "").toLowerCase();
@@ -417,6 +417,36 @@ export async function handleAddToCart(
     variantSelected: selectedVariant.variantName,
     chefNoteRecorded: finalChefNote,
     message: `Added ${quantity}x ${selectedVariant.variantName} ${matchedDish.name}.${finalChefNote ? ` Kitchen note: [${finalChefNote}]` : ""}`,
+  };
+}
+
+/**
+ * 4.5. Remove Item from Cart
+ */
+export async function handleRemoveFromCart(
+  ctx: AgentContext,
+  params: { dishName: string },
+  currentCart: any[]
+) {
+  const { dishName } = params;
+  const index = currentCart.findIndex((i) => matchMenuItem({ name: i.dishName }, dishName));
+  if (index === -1) {
+    return { success: false, message: `Could not find ${dishName} in your cart.` };
+  }
+
+  const removed = currentCart.splice(index, 1)[0];
+
+  if (ctx.publishData) {
+    await ctx.publishData({
+      type: "CART_ITEM_REMOVED",
+      menuItemId: removed.menuItemId,
+    });
+  }
+
+  return {
+    success: true,
+    removedItem: removed,
+    message: `Removed ${removed.dishName} from cart.`,
   };
 }
 

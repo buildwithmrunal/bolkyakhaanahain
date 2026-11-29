@@ -138,7 +138,7 @@ async function runTestSuite() {
   console.log(`[Agent Speech]: "${res4.assistantResponse}"`);
 
   const summarizesOrder =
-    (res4.assistantResponse.toLowerCase().includes("order") || res4.assistantResponse.toLowerCase().includes("have")) &&
+    (res4.assistantResponse.toLowerCase().includes("order") || res4.assistantResponse.toLowerCase().includes("have") || res4.assistantResponse.toLowerCase().includes("got")) &&
     (res4.assistantResponse.toLowerCase().includes("kitchen") || res4.assistantResponse.toLowerCase().includes("send"));
 
   console.log(`[VERIFY 4.1] Summarizes order & asks to send to kitchen: ${summarizesOrder ? "PASS" : "FAIL"}`);
