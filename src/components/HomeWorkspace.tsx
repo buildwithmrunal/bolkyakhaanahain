@@ -77,6 +77,7 @@ export function HomeWorkspace({
             signature={selectedTable.signature}
             contained={false}
             onBackToTables={() => setSelectedTable(null)}
+            onSessionSettled={() => setSelectedTable(null)}
           />
         </div>
 
@@ -178,7 +179,7 @@ interface DesktopSplitLayoutProps {
   restaurantTagline?: string | null;
   tables: ConfiguredTableQR[];
   selectedTable: ConfiguredTableQR | null;
-  onSelectTable: (table: ConfiguredTableQR) => void;
+  onSelectTable: (table: ConfiguredTableQR | null) => void;
   getScannableUrl: (table: ConfiguredTableQR) => string;
   clock: string;
 }
@@ -357,6 +358,7 @@ function DesktopSplitLayout({
                     timestamp={selectedTable.timestamp}
                     signature={selectedTable.signature}
                     contained={true}
+                    onSessionSettled={() => onSelectTable(null)}
                   />
                 ) : (
                   /* Waiting Idle Screen: Voice AI Horizon - Ambient Interface */

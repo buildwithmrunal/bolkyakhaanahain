@@ -34,6 +34,7 @@ export interface TableOrderingExperienceProps {
   signature?: string;
   contained?: boolean;
   onBackToTables?: () => void;
+  onSessionSettled?: () => void;
 }
 
 export function TableOrderingExperience({
@@ -42,6 +43,7 @@ export function TableOrderingExperience({
   signature = "",
   contained = false,
   onBackToTables,
+  onSessionSettled,
 }: TableOrderingExperienceProps) {
   // View Mode ("voice" = Ambient Horizon, "chat" = Chat & Orders)
   const [viewMode, setViewMode] = useState<"voice" | "chat">("voice");
@@ -688,6 +690,62 @@ export function TableOrderingExperience({
       console.error(err);
     } finally {
       setIsGeneratingBill(false);
+    }
+  };
+
+  // 9. Settle Bill & Reset Session after Payment
+  const handleSettlePayment = async (): Promise<boolean> => {
+    try {
+      const res = await fetchWithSession("/api/billing", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tableNumber,
+          billId: billData?.bill?.id,
+          paymentMethod: "UPI",
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || "Failed to complete payment settlement.");
+        return false;
+      }
+
+      // Immediately clear active session items so the UI reflects settled state
+      setCart([]);
+      setConfirmedOrders([]);
+      setConversationHistory([]);
+      setSuggestedCards([]);
+      setOutOfStockData(null);
+      setServingAlert(null);
+      setSession(null);
+      setViewMode("voice");
+      setCaption("Payment complete! Thank you for dining with us.");
+
+      if (livekitVoice.isConnected || livekitVoice.isConnecting) {
+        void livekitVoice.stopSession();
+      }
+
+      return true;
+    } catch (err) {
+      console.error("Settle payment error:", err);
+      return false;
+    }
+  };
+
+  const handlePaymentFinished = () => {
+    setIsBillModalOpen(false);
+    setBillData(null);
+
+    if (onSessionSettled) {
+      onSessionSettled();
+    } else if (onBackToTables) {
+      onBackToTables();
+    } else {
+      // Standalone /table/[tableNumber] route: start a clean new session
+      setLoading(true);
+      void fetchSessionData();
     }
   };
 
@@ -1399,7 +1457,8 @@ export function TableOrderingExperience({
         isOpen={isBillModalOpen}
         onClose={() => setIsBillModalOpen(false)}
         billData={billData}
-        onMarkPaid={fetchSessionData}
+        onMarkPaid={handleSettlePayment}
+        onPaymentComplete={handlePaymentFinished}
         contained={contained}
       />
 

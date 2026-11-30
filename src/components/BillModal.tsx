@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Receipt, X, ArrowUpRight, QrCode, CheckCircle2, ShieldCheck } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -9,7 +9,8 @@ interface BillModalProps {
   isOpen: boolean;
   onClose: () => void;
   billData: any;
-  onMarkPaid?: () => void;
+  onMarkPaid?: () => Promise<boolean> | boolean | void;
+  onPaymentComplete?: () => void;
   contained?: boolean;
 }
 
@@ -18,10 +19,29 @@ export function BillModal({
   onClose,
   billData,
   onMarkPaid,
+  onPaymentComplete,
   contained = false,
 }: BillModalProps) {
   const [showQr, setShowQr] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
+  const [isSettling, setIsSettling] = useState(false);
+
+  const billId = billData?.bill?.id;
+  useEffect(() => {
+    if (isOpen) {
+      setIsPaid(billData?.bill?.paymentStatus === "PAID");
+      setShowQr(false);
+      setIsSettling(false);
+    }
+  }, [isOpen, billId, billData?.bill?.paymentStatus]);
+
+  useEffect(() => {
+    if (!isOpen || !isPaid || !onPaymentComplete) return;
+    const timer = setTimeout(() => {
+      onPaymentComplete();
+    }, 1600);
+    return () => clearTimeout(timer);
+  }, [isOpen, isPaid, onPaymentComplete]);
 
   if (!isOpen || !billData) return null;
 
@@ -38,9 +58,25 @@ export function BillModal({
     }
   };
 
-  const handleSimulatePayment = () => {
-    setIsPaid(true);
-    if (onMarkPaid) onMarkPaid();
+  const handleSimulatePayment = async () => {
+    if (isSettling || isPaid) return;
+    setIsSettling(true);
+    try {
+      const ok = onMarkPaid ? await onMarkPaid() : true;
+      if (ok !== false) {
+        setIsPaid(true);
+      }
+    } finally {
+      setIsSettling(false);
+    }
+  };
+
+  const handleCloseAction = () => {
+    if (isPaid && onPaymentComplete) {
+      onPaymentComplete();
+    } else {
+      onClose();
+    }
   };
 
   return (
@@ -68,7 +104,8 @@ export function BillModal({
               </div>
             </div>
             <button
-              onClick={onClose}
+              type="button"
+              onClick={handleCloseAction}
               className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white flex items-center justify-center transition cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -180,20 +217,24 @@ export function BillModal({
 
                   <button
                     type="button"
+                    disabled={isSettling}
                     onClick={handleSimulatePayment}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 border border-emerald-500/30 text-emerald-300 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 pointer-events-none" />
-                    <span className="pointer-events-none">Simulate Paid</span>
+                    <span className="pointer-events-none">
+                      {isSettling ? "Settling..." : "Simulate Paid"}
+                    </span>
                   </button>
                 </div>
               </>
             ) : (
               <button
-                onClick={onClose}
+                type="button"
+                onClick={handleCloseAction}
                 className="w-full py-3 rounded-xl bg-white text-black font-semibold text-xs hover:bg-neutral-200 cursor-pointer"
               >
-                Close Receipt
+                Finish &amp; Return
               </button>
             )}
           </div>
