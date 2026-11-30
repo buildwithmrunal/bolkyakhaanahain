@@ -98,17 +98,20 @@ export function TableOrderingExperience({
 
   // Legacy Web Speech API refs
   const recognitionRef = useRef<any>(null);
-  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const committedSpeechRef = useRef<string>("");
   const accumulatedSpeechRef = useRef<string>("");
   const isListeningRef = useRef<boolean>(false);
+  const sessionAbortRef = useRef<AbortController | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   // 1. Fetch Table & Session Details
   const fetchSessionData = async () => {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
+    sessionAbortRef.current?.abort();
+    const controller = new AbortController();
+    sessionAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort("timeout"), 20000);
 
+    try {
       const res = await fetch(
         `/api/table/${encodeURIComponent(tableNumber)}/session?t=${encodeURIComponent(
           timestamp
@@ -168,8 +171,14 @@ export function TableOrderingExperience({
           } catch {}
         }
       }
-    } catch (err) {
-      console.error("Session fetch error:", err);
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      if (controller.signal.aborted && controller.signal.reason !== "timeout") {
+        return;
+      }
+      if (err?.name !== "AbortError") {
+        console.error("Session fetch error:", err);
+      }
       setTableInfo((prev: any) => prev || { tableNumber, capacity: 4 });
       setRestaurant(
         (prev: any) =>
@@ -179,14 +188,31 @@ export function TableOrderingExperience({
           }
       );
     } finally {
-      setLoading(false);
+      if (sessionAbortRef.current === controller) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     setLoading(true);
     fetchSessionData();
+    return () => {
+      sessionAbortRef.current?.abort();
+    };
   }, [tableNumber, timestamp, signature]);
+
+  useEffect(() => {
+    return () => {
+      isListeningRef.current = false;
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   // Auto-scroll chat feed when new messages arrive
   useEffect(() => {
@@ -214,6 +240,19 @@ export function TableOrderingExperience({
     window.speechSynthesis.speak(utterance);
   };
 
+  const fetchWithSession = async (input: string, init?: RequestInit) => {
+    let res = await fetch(input, init);
+    if (res.status === 401 || res.status === 403) {
+      await fetch(
+        `/api/table/${encodeURIComponent(tableNumber)}/session?t=${encodeURIComponent(
+          timestamp
+        )}&sig=${encodeURIComponent(signature)}`
+      );
+      res = await fetch(input, init);
+    }
+    return res;
+  };
+
   // 3. Process Input through Agent Brain
   const handleSendMessage = async (msg: string) => {
     if (!msg.trim()) return;
@@ -228,7 +267,7 @@ export function TableOrderingExperience({
     setConversationHistory(updatedHistory);
 
     try {
-      const res = await fetch("/api/agent/chat", {
+      const res = await fetchWithSession("/api/agent/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -291,26 +330,24 @@ export function TableOrderingExperience({
 
   const stopListeningAndSubmit = () => {
     isListeningRef.current = false;
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
 
     try {
       recognitionRef.current?.stop();
     } catch {}
 
-    const textToSubmit = accumulatedSpeechRef.current.trim();
+    const textToSubmit = `${committedSpeechRef.current} ${accumulatedSpeechRef.current}`.trim();
+    committedSpeechRef.current = "";
+    accumulatedSpeechRef.current = "";
+
     if (textToSubmit.length >= 2 && !/^[.,?!]+$/.test(textToSubmit)) {
-      accumulatedSpeechRef.current = "";
       handleSendMessage(textToSubmit);
     } else {
       setAgentState("idle");
-      setCaption("Tap mic to speak your order.");
+      setCaption("Voice stopped. Tap mic to speak your order.");
     }
   };
 
-  // 4. Toggle Browser SpeechRecognition fallback
+  // 4. Toggle Browser SpeechRecognition fallback (Tap to start, tap again to stop)
   const toggleListening = () => {
     if (typeof window === "undefined") return;
 
@@ -329,26 +366,20 @@ export function TableOrderingExperience({
       return;
     }
 
-    try {
-      window.speechSynthesis?.cancel();
-      accumulatedSpeechRef.current = "";
-      if (silenceTimerRef.current) {
-        clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = null;
-      }
-
+    const startRecognitionInstance = () => {
       const recognition = new SpeechRecognition();
       recognition.lang = "en-IN";
       recognition.interimResults = true;
       recognition.continuous = true;
 
       recognition.onstart = () => {
-        isListeningRef.current = true;
+        if (!isListeningRef.current) return;
         setAgentState("listening");
-        setCaption("Listening continuously... pause when done.");
+        setCaption("Listening... tap mic again to stop.");
       };
 
       recognition.onresult = (event: any) => {
+        if (!isListeningRef.current) return;
         let finalTranscript = "";
         let interimTranscript = "";
 
@@ -361,48 +392,59 @@ export function TableOrderingExperience({
           }
         }
 
-        const fullSpokenText = (finalTranscript + interimTranscript).trim();
-        if (fullSpokenText.length > 0) {
-          accumulatedSpeechRef.current = fullSpokenText;
-          setCaption(`"${fullSpokenText}"`);
-
-          if (silenceTimerRef.current) {
-            clearTimeout(silenceTimerRef.current);
-          }
-
-          silenceTimerRef.current = setTimeout(() => {
-            stopListeningAndSubmit();
-          }, 1600);
+        const currentTurnText = (finalTranscript + interimTranscript).trim();
+        accumulatedSpeechRef.current = currentTurnText;
+        const combined = `${committedSpeechRef.current} ${currentTurnText}`.trim();
+        if (combined.length > 0) {
+          setCaption(`"${combined}"`);
         }
       };
 
       recognition.onerror = (event: any) => {
-        if (event.error !== "no-speech") {
-          isListeningRef.current = false;
-          setAgentState("idle");
-          if (event.error === "not-allowed") {
-            setCaption("Microphone blocked on HTTP. Enable mic or use chat.");
-            setShowMicHelp(true);
-          } else {
-            setCaption("Could not capture audio clearly. Tap mic to retry.");
-          }
+        if (event.error === "no-speech" || event.error === "aborted") {
+          return;
+        }
+        isListeningRef.current = false;
+        committedSpeechRef.current = "";
+        accumulatedSpeechRef.current = "";
+        setAgentState("idle");
+        if (event.error === "not-allowed") {
+          setCaption("Microphone blocked on HTTP. Enable mic or use chat.");
+          setShowMicHelp(true);
+        } else {
+          setCaption("Could not capture audio clearly. Tap mic to retry.");
         }
       };
 
       recognition.onend = () => {
-        if (
-          isListeningRef.current &&
-          accumulatedSpeechRef.current.trim().length > 0
-        ) {
-          stopListeningAndSubmit();
+        // Keep listening until user taps the mic again
+        if (isListeningRef.current) {
+          if (accumulatedSpeechRef.current.trim()) {
+            committedSpeechRef.current = `${committedSpeechRef.current} ${accumulatedSpeechRef.current}`.trim();
+            accumulatedSpeechRef.current = "";
+          }
+          try {
+            startRecognitionInstance();
+          } catch {
+            stopListeningAndSubmit();
+          }
         } else {
-          isListeningRef.current = false;
           setAgentState((prev) => (prev === "listening" ? "idle" : prev));
         }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
+    };
+
+    try {
+      window.speechSynthesis?.cancel();
+      committedSpeechRef.current = "";
+      accumulatedSpeechRef.current = "";
+      isListeningRef.current = true;
+      setAgentState("listening");
+      setCaption("Listening... tap mic again to stop.");
+      startRecognitionInstance();
     } catch (err) {
       console.error("Speech start error:", err);
       isListeningRef.current = false;
@@ -416,7 +458,7 @@ export function TableOrderingExperience({
     const variantLabel = variant?.variantName || variant?.name || "Regular";
 
     try {
-      const res = await fetch("/api/cart", {
+      const res = await fetchWithSession("/api/cart", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -454,7 +496,7 @@ export function TableOrderingExperience({
     const variantId = variant?.id;
 
     try {
-      const res = await fetch("/api/cart", {
+      const res = await fetchWithSession("/api/cart", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -500,7 +542,7 @@ export function TableOrderingExperience({
     if (!target) return;
 
     try {
-      const res = await fetch("/api/cart", {
+      const res = await fetchWithSession("/api/cart", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -532,7 +574,7 @@ export function TableOrderingExperience({
       const idempotencyKey = `ui-${tableNumber}-${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
-      const res = await fetch("/api/orders", {
+      const res = await fetchWithSession("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -571,7 +613,7 @@ export function TableOrderingExperience({
   // 8. Generate Bill Action
   const handleOpenBill = async () => {
     try {
-      const res = await fetch("/api/billing", {
+      const res = await fetchWithSession("/api/billing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -595,6 +637,8 @@ export function TableOrderingExperience({
   // LiveKit + OpenAI Realtime Voice Assistant
   const livekitVoice = useLiveKitVoiceAgent({
     tableNumber,
+    timestamp,
+    signature,
     audioFeedbackEnabled,
     onCartUpdate: (updatedCart) => {
       setCart(updatedCart);
@@ -649,18 +693,25 @@ export function TableOrderingExperience({
     return () => clearInterval(interval);
   }, [livekitVoice.isConnected, tableNumber, timestamp, signature]);
 
-  const effectiveAgentState: AgentState = livekitVoice.isConnected
-    ? livekitVoice.agentState
-    : agentState;
-  const effectiveCaption = livekitVoice.isConnected
-    ? livekitVoice.liveCaption
-    : caption;
+  const effectiveAgentState: AgentState =
+    livekitVoice.isConnected || livekitVoice.isConnecting
+      ? livekitVoice.agentState
+      : agentState;
+  const effectiveCaption =
+    livekitVoice.isConnected || livekitVoice.isConnecting
+      ? livekitVoice.liveCaption
+      : caption;
 
   const handleVoiceToggle = async () => {
     const preferLegacy = process.env.NEXT_PUBLIC_VOICE_TRANSPORT === "legacy";
 
-    if (livekitVoice.isConnected) {
+    if (livekitVoice.isConnected || livekitVoice.isConnecting) {
       await livekitVoice.stopSession();
+      return;
+    }
+
+    if (isListeningRef.current) {
+      stopListeningAndSubmit();
       return;
     }
 

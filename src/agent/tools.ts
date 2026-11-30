@@ -1130,131 +1130,147 @@ export async function handlePlaceOrder(
     return { success: false, message: "Active table session not found." };
   }
 
-  const txResult = await prisma.$transaction(async (tx) => {
-    if (idempotencyKey) {
-      const existingOrder = await tx.order.findUnique({
-        where: { idempotencyKey },
-        include: { items: { include: { menuItem: true, portionVariant: true } } },
-      });
-      if (existingOrder) {
-        return { duplicate: true as const, order: existingOrder };
+  const txResult = await prisma.$transaction(
+    async (tx) => {
+      if (idempotencyKey) {
+        const existingOrder = await tx.order.findUnique({
+          where: { idempotencyKey },
+          include: { items: { include: { menuItem: true, portionVariant: true } } },
+        });
+        if (existingOrder) {
+          return { duplicate: true as const, order: existingOrder };
+        }
       }
-    }
 
-    const dbCartRows = await tx.cartItem.findMany({
-      where: { sessionId: session.id },
-      include: { menuItem: true, portionVariant: true },
-    });
+      const dbCartRows = await tx.cartItem.findMany({
+        where: { sessionId: session.id },
+        include: { menuItem: true, portionVariant: true },
+      });
 
-    const sourceItems =
-      dbCartRows.length > 0
-        ? dbCartRows.map((r) => ({
-            menuItemId: r.menuItemId,
-            portionVariantId: r.portionVariantId,
-            quantity: r.quantity,
-            customNotes: r.customNotes ?? undefined,
-          }))
-        : legacyItems || [];
+      const sourceItems =
+        dbCartRows.length > 0
+          ? dbCartRows.map((r) => ({
+              menuItemId: r.menuItemId,
+              portionVariantId: r.portionVariantId,
+              quantity: r.quantity,
+              customNotes: r.customNotes ?? undefined,
+            }))
+          : legacyItems || [];
 
-    if (sourceItems.length === 0) {
-      return { empty: true as const };
-    }
+      if (sourceItems.length === 0) {
+        return { empty: true as const };
+      }
 
-    const verifiedItems: Array<{
-      menuItemId: string;
-      portionVariantId: string;
-      quantity: number;
-      unitPrice: number;
-      totalPrice: number;
-      customNotes: string | null;
-    }> = [];
-
-    for (const item of sourceItems) {
-      const dish = await tx.menuItem.findFirst({
+      const uniqueMenuIds = [...new Set(sourceItems.map((i) => i.menuItemId))];
+      const dishes = await tx.menuItem.findMany({
         where: {
-          id: item.menuItemId,
+          id: { in: uniqueMenuIds },
           category: { restaurantId: session.table.restaurantId },
         },
         include: { variants: true },
       });
+      const dishById = new Map(dishes.map((d) => [d.id, d]));
 
-      if (!dish) {
-        return { invalidItem: true as const, reason: "Menu item not found for restaurant." };
-      }
+      const verifiedItems: Array<{
+        menuItemId: string;
+        portionVariantId: string;
+        quantity: number;
+        unitPrice: number;
+        totalPrice: number;
+        customNotes: string | null;
+      }> = [];
 
-      const variant = dish.variants.find((v) => v.id === item.portionVariantId) ?? dish.variants[0];
-      if (!variant) {
-        return { invalidItem: true as const, reason: `Variant not found for ${dish.name}.` };
-      }
+      const stockDecrements = new Map<string, number>();
 
-      const qty = Math.max(1, Math.trunc(item.quantity || 1));
-      if (!dish.isAvailable || dish.stockQuantity < qty) {
-        const alternatives = await tx.menuItem.findMany({
-          where: {
-            categoryId: dish.categoryId,
-            isAvailable: true,
-            stockQuantity: { gt: 0 },
-            id: { not: dish.id },
-          },
-          include: { variants: true, category: true },
-          take: 3,
+      for (const item of sourceItems) {
+        const dish = dishById.get(item.menuItemId);
+
+        if (!dish) {
+          return { invalidItem: true as const, reason: "Menu item not found for restaurant." };
+        }
+
+        const variant = dish.variants.find((v) => v.id === item.portionVariantId) ?? dish.variants[0];
+        if (!variant) {
+          return { invalidItem: true as const, reason: `Variant not found for ${dish.name}.` };
+        }
+
+        const qty = Math.max(1, Math.trunc(item.quantity || 1));
+        const pendingTotalQty = (stockDecrements.get(dish.id) ?? 0) + qty;
+        if (!dish.isAvailable || dish.stockQuantity < pendingTotalQty) {
+          const alternatives = await tx.menuItem.findMany({
+            where: {
+              categoryId: dish.categoryId,
+              isAvailable: true,
+              stockQuantity: { gt: 0 },
+              id: { not: dish.id },
+            },
+            include: { variants: true, category: true },
+            take: 3,
+          });
+          return {
+            outOfStock: true as const,
+            dishName: dish.name,
+            availableStock: dish.stockQuantity,
+            alternatives,
+          };
+        }
+
+        stockDecrements.set(dish.id, pendingTotalQty);
+
+        const unitPrice = variant.price;
+        verifiedItems.push({
+          menuItemId: dish.id,
+          portionVariantId: variant.id,
+          quantity: qty,
+          unitPrice,
+          totalPrice: Math.round(unitPrice * qty * 100) / 100,
+          customNotes: sanitizeChefNotes(item.customNotes),
         });
-        return {
-          outOfStock: true as const,
-          dishName: dish.name,
-          availableStock: dish.stockQuantity,
-          alternatives,
-        };
       }
 
-      await tx.menuItem.update({
-        where: { id: dish.id },
+      const [orderCount] = await Promise.all([
+        tx.order.count({ where: { sessionId: session.id } }),
+        ...Array.from(stockDecrements.entries()).map(([dishId, decQty]) => {
+          const dish = dishById.get(dishId)!;
+          return tx.menuItem.update({
+            where: { id: dishId },
+            data: {
+              stockQuantity: { decrement: decQty },
+              isAvailable: dish.stockQuantity - decQty > 0,
+            },
+          });
+        }),
+      ]);
+
+      const order = await tx.order.create({
         data: {
-          stockQuantity: { decrement: qty },
-          isAvailable: dish.stockQuantity - qty > 0,
+          sessionId: session.id,
+          orderSeq: orderCount + 1,
+          idempotencyKey: idempotencyKey || undefined,
+          status: "PLACED",
+          items: {
+            create: verifiedItems.map((i) => ({
+              menuItemId: i.menuItemId,
+              portionVariantId: i.portionVariantId,
+              quantity: i.quantity,
+              unitPrice: i.unitPrice,
+              totalPrice: i.totalPrice,
+              customNotes: i.customNotes,
+              status: "PLACED",
+            })),
+          },
+        },
+        include: {
+          items: { include: { menuItem: true, portionVariant: true } },
         },
       });
 
-      const unitPrice = variant.price;
-      verifiedItems.push({
-        menuItemId: dish.id,
-        portionVariantId: variant.id,
-        quantity: qty,
-        unitPrice,
-        totalPrice: Math.round(unitPrice * qty * 100) / 100,
-        customNotes: sanitizeChefNotes(item.customNotes),
-      });
-    }
+      await tx.cartItem.deleteMany({ where: { sessionId: session.id } });
 
-    const orderCount = await tx.order.count({ where: { sessionId: session.id } });
-
-    const order = await tx.order.create({
-      data: {
-        sessionId: session.id,
-        orderSeq: orderCount + 1,
-        idempotencyKey: idempotencyKey || undefined,
-        status: "PLACED",
-        items: {
-          create: verifiedItems.map((i) => ({
-            menuItemId: i.menuItemId,
-            portionVariantId: i.portionVariantId,
-            quantity: i.quantity,
-            unitPrice: i.unitPrice,
-            totalPrice: i.totalPrice,
-            customNotes: i.customNotes,
-            status: "PLACED",
-          })),
-        },
-      },
-      include: {
-        items: { include: { menuItem: true, portionVariant: true } },
-      },
-    });
-
-    await tx.cartItem.deleteMany({ where: { sessionId: session.id } });
-
-    return { duplicate: false as const, order };
-  });
+      return { duplicate: false as const, order };
+    },
+    { maxWait: 10000, timeout: 20000 }
+  );
 
   if ("empty" in txResult && txResult.empty) {
     return {

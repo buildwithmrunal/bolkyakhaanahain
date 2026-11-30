@@ -147,7 +147,7 @@ export function HorizonGlowArc({
 export function AudioOrb({ state, isMuted, onToggleMic, caption, compact = false }: AudioOrbProps) {
   const statusLabel: Record<AgentState, string> = {
     idle: "Tap to speak",
-    listening: "Listening to order...",
+    listening: "Listening · Tap to stop",
     thinking: "Checking menu...",
     speaking: "Speaking...",
   };

@@ -13,6 +13,8 @@ import type { BillDTO, CartItem, MenuItemDTO, OrderDTO } from "@/lib/types";
 
 export interface UseLiveKitVoiceAgentOptions {
   tableNumber: string;
+  timestamp?: string;
+  signature?: string;
   audioFeedbackEnabled: boolean;
   onCartUpdate: (updatedCart: CartItem[]) => void;
   onMenuCardsShown: (title: string, items: MenuItemDTO[]) => void;
@@ -40,6 +42,8 @@ export interface UseLiveKitVoiceAgentOptions {
 
 export function useLiveKitVoiceAgent({
   tableNumber,
+  timestamp = "",
+  signature = "",
   audioFeedbackEnabled,
   onCartUpdate,
   onMenuCardsShown,
@@ -52,6 +56,7 @@ export function useLiveKitVoiceAgent({
   onReconnected,
 }: UseLiveKitVoiceAgentOptions) {
   const [isConnected, setIsConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [agentState, setAgentState] = useState<AgentVoiceState>("idle");
@@ -64,6 +69,7 @@ export function useLiveKitVoiceAgent({
   const roomRef = useRef<Room | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const agentJoinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startCancelledRef = useRef(false);
   const callbacksRef = useRef({
     onCartUpdate,
     onMenuCardsShown,
@@ -125,6 +131,7 @@ export function useLiveKitVoiceAgent({
       audioElRef.current = null;
     }
     setIsConnected(false);
+    setIsConnecting(false);
     setIsReconnecting(false);
     setIsMuted(false);
     setAgentState("idle");
@@ -203,22 +210,49 @@ export function useLiveKitVoiceAgent({
       return true;
     }
 
+    startCancelledRef.current = false;
+    setIsConnecting(true);
+
     try {
       setErrorMessage(null);
       setAgentState("thinking");
       setLiveCaption("Connecting to your table waiter...");
 
-      const tokenRes = await fetch("/api/livekit/token", {
+      let tokenRes = await fetch("/api/livekit/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tableNumber }),
       });
+
+      // If cookie was missing or belonged to another table, refresh this table's session cookie once and retry
+      if (tokenRes.status === 401 || tokenRes.status === 403) {
+        await fetch(
+          `/api/table/${encodeURIComponent(tableNumber)}/session?t=${encodeURIComponent(
+            timestamp
+          )}&sig=${encodeURIComponent(signature)}`
+        );
+        if (startCancelledRef.current) {
+          await cleanup();
+          return false;
+        }
+        tokenRes = await fetch("/api/livekit/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tableNumber }),
+        });
+      }
+
+      if (startCancelledRef.current) {
+        await cleanup();
+        return false;
+      }
 
       const tokenData = await tokenRes.json();
       if (!tokenRes.ok || tokenData.isMock || !tokenData.token || !tokenData.serverUrl) {
         setIsAvailable(false);
         const msg = tokenData.error || "LiveKit voice service is unavailable.";
         setErrorMessage(msg);
+        setIsConnecting(false);
         setAgentState("idle");
         return false;
       }
@@ -328,6 +362,10 @@ export function useLiveKitVoiceAgent({
       });
 
       await room.connect(tokenData.serverUrl, tokenData.token);
+      if (startCancelledRef.current) {
+        await cleanup();
+        return false;
+      }
       await room.startAudio();
       await room.localParticipant.setMicrophoneEnabled(true, {
         echoCancellation: true,
@@ -335,6 +373,7 @@ export function useLiveKitVoiceAgent({
         autoGainControl: true,
       });
 
+      setIsConnecting(false);
       setIsConnected(true);
       setIsMuted(false);
       setAgentState(room.remoteParticipants.size > 0 ? "listening" : "thinking");
@@ -372,9 +411,10 @@ export function useLiveKitVoiceAgent({
       setLiveCaption("Could not connect voice. Tap mic to retry or type below.");
       return false;
     }
-  }, [tableNumber, audioFeedbackEnabled, handleUiEvent, cleanup]);
+  }, [tableNumber, timestamp, signature, audioFeedbackEnabled, handleUiEvent, cleanup]);
 
   const stopSession = useCallback(async () => {
+    startCancelledRef.current = true;
     await cleanup();
     setLiveCaption("Voice paused. Tap mic anytime to talk to your waiter.");
   }, [cleanup]);
@@ -418,6 +458,7 @@ export function useLiveKitVoiceAgent({
 
   return {
     isConnected,
+    isConnecting,
     isReconnecting,
     isMuted,
     agentState,
