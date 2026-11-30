@@ -3,6 +3,9 @@
 # inside one container, so a single free Render web service can host both.
 set -e
 
+echo "Syncing database schema..."
+npx prisma db push --skip-generate --accept-data-loss
+
 node dist-agent/worker.mjs start &
 WORKER_PID=$!
 

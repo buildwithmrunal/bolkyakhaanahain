@@ -1,0 +1,80 @@
+name: bolkyakhaanahain-hackathon
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bolkya_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bolkya_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bolkya_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-bolkyakhaanahain}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bolkya_admin} -d ${POSTGRES_DB:-bolkyakhaanahain}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Main app. Boots with zero configured secrets: voice features self-report
+  # "not configured" via the API instead of crashing (see src/lib/livekitServer.ts
+  # and src/app/api/realtime/session/route.ts).
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: bolkya_web
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bolkya_admin}:${POSTGRES_PASSWORD:-bolkya_dev_pass}@postgres:5432/${POSTGRES_DB:-bolkyakhaanahain}
+      QR_HMAC_SECRET: ${QR_HMAC_SECRET:-dev-only-change-in-prod-secret}
+      STAFF_PIN: ${STAFF_PIN:-1234}
+      ALLOW_UNSIGNED_QR_DEV: ${ALLOW_UNSIGNED_QR_DEV:-true}
+      NEXT_PUBLIC_VOICE_TRANSPORT: ${NEXT_PUBLIC_VOICE_TRANSPORT:-livekit}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_AGENT_NAME: ${LIVEKIT_AGENT_NAME:-bolkya-voice-waiter}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1-mini}
+      OPENAI_REALTIME_VOICE: ${OPENAI_REALTIME_VOICE:-cedar}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+    ports:
+      - "3000:3000"
+
+  # Optional LiveKit voice-agent worker. Not started by a plain `docker-compose up`
+  # since it needs real LIVEKIT_*/OPENAI_API_KEY secrets to do anything useful;
+  # enable it explicitly with `docker-compose --profile voice-agent up`.
+  agent_worker:
+    profiles: ["voice-agent"]
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    container_name: bolkya_agent_worker
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bolkya_admin}:${POSTGRES_PASSWORD:-bolkya_dev_pass}@postgres:5432/${POSTGRES_DB:-bolkyakhaanahain}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      LIVEKIT_AGENT_NAME: ${LIVEKIT_AGENT_NAME:-bolkya-voice-waiter}
+      LIVEKIT_IDLE_TIMEOUT_SECONDS: ${LIVEKIT_IDLE_TIMEOUT_SECONDS:-60}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1-mini}
+      OPENAI_REALTIME_VOICE: ${OPENAI_REALTIME_VOICE:-cedar}
+      OPENAI_TRANSCRIPTION_MODEL: ${OPENAI_TRANSCRIPTION_MODEL:-gpt-4o-mini-transcribe}
+      OPENAI_NOISE_REDUCTION: ${OPENAI_NOISE_REDUCTION:-near_field}
+
+volumes:
+  postgres_data:
