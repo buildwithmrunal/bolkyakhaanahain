@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #000000;
+  --foreground: #ffffff;
 }
 
 @theme inline {
@@ -12,15 +12,115 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: #000000;
+  color: #ffffff;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Hide scrollbars cleanly while keeping scrollability */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Voice AI Horizon subtle glass surface */
+.glass-pill {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+/* Ambient breath animation for horizon aurora glow */
+@keyframes ambientBreath {
+  0%,
+  100% {
+    transform: scaleY(1) translateY(0);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scaleY(1.08) translateY(-6px);
+    opacity: 1;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.aurora-pulse {
+  animation: ambientBreath 5.5s ease-in-out infinite;
+}
+
+@keyframes ambientBreathFast {
+  0%,
+  100% {
+    transform: scaleY(0.96) translateY(2px);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scaleY(1.16) translateY(-10px);
+    opacity: 1;
+  }
+}
+
+.aurora-pulse-active {
+  animation: ambientBreathFast 2.1s ease-in-out infinite;
+}
+
+/* Swipe left chevron hint */
+@keyframes slideChevron {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translateX(-5px);
+    opacity: 1;
+  }
+}
+
+.swipe-chevron-anim {
+  animation: slideChevron 1.8s ease-in-out infinite;
+}
+
+/* Luminous curved horizon stroke glow */
+.luminous-arc-path {
+  fill: none;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.95))
+    drop-shadow(0 0 14px rgba(217, 70, 239, 0.75));
+}
+
+/* Static desktop simulator chassis side buttons (purely decorative) */
+.simulator-chassis {
+  position: relative;
+}
+@media (min-width: 1024px) {
+  .simulator-chassis::before {
+    content: "";
+    position: absolute;
+    left: -13px;
+    top: 132px;
+    width: 3px;
+    height: 36px;
+    background: #27272a;
+    border-radius: 3px 0 0 3px;
+    box-shadow: 0 54px 0 #27272a, 0 102px 0 #27272a;
+    pointer-events: none;
+  }
+  .simulator-chassis::after {
+    content: "";
+    position: absolute;
+    right: -13px;
+    top: 170px;
+    width: 3px;
+    height: 68px;
+    background: #27272a;
+    border-radius: 0 3px 3px 0;
+    pointer-events: none;
+  }
 }

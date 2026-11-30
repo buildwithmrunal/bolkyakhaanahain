@@ -1,8 +1,7 @@
 "use client";
 
-import React from "react";
-import { motion } from "framer-motion";
-import { Mic, MicOff, Loader2, Sparkles, Volume2 } from "lucide-react";
+import React, { useId } from "react";
+import { Mic, MicOff, Loader2, Volume2 } from "lucide-react";
 
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
 
@@ -11,136 +10,215 @@ interface AudioOrbProps {
   isMuted: boolean;
   onToggleMic: () => void;
   caption?: string;
+  compact?: boolean;
 }
 
-export function AudioOrb({ state, isMuted, onToggleMic, caption }: AudioOrbProps) {
-  // Gradient definitions based on state
-  const stateGradients = {
-    idle: "from-amber-500/20 via-orange-500/10 to-transparent",
-    listening: "from-emerald-500/30 via-teal-500/20 to-transparent",
-    thinking: "from-amber-400/30 via-yellow-500/20 to-transparent",
-    speaking: "from-cyan-500/30 via-blue-500/20 to-transparent",
-  };
+/**
+ * Minimal luminous curved horizon arc + chromatic aurora glow,
+ * inspired by the Voice AI Horizon Stitch design.
+ */
+export function HorizonGlowArc({
+  state = "idle",
+  variant = "hero",
+}: {
+  state?: AgentState;
+  variant?: "hero" | "mini";
+}) {
+  const gradId = useId();
+  const occId = useId();
+  const isActive = state === "listening" || state === "speaking" || state === "thinking";
 
-  const orbColors = {
-    idle: "bg-gradient-to-tr from-amber-600 via-orange-500 to-amber-400 shadow-orange-500/30",
-    listening: "bg-gradient-to-tr from-emerald-600 via-teal-500 to-emerald-400 shadow-emerald-500/40",
-    thinking: "bg-gradient-to-tr from-amber-500 via-yellow-500 to-amber-300 shadow-amber-500/40",
-    speaking: "bg-gradient-to-tr from-cyan-600 via-blue-500 to-indigo-400 shadow-cyan-500/40",
-  };
+  const leftColor =
+    state === "listening"
+      ? "bg-emerald-500"
+      : state === "speaking"
+      ? "bg-cyan-500"
+      : "bg-blue-600";
+  const centerColor =
+    state === "listening"
+      ? "bg-teal-500"
+      : state === "thinking"
+      ? "bg-indigo-500"
+      : "bg-fuchsia-600";
+  const rightColor =
+    state === "listening"
+      ? "bg-blue-600"
+      : state === "speaking"
+      ? "bg-fuchsia-500"
+      : "bg-rose-600";
 
-  const statusLabel = {
-    idle: "Tap mic to speak",
-    listening: "Listening to you...",
+  if (variant === "mini") {
+    return (
+      <div className="relative w-full h-24 flex items-center justify-center overflow-visible select-none pointer-events-none">
+        <div
+          className={`absolute w-[120%] h-32 -left-[10%] top-0 blur-[36px] mix-blend-screen flex items-center justify-center opacity-60 ${
+            isActive ? "aurora-pulse-active" : "aurora-pulse"
+          }`}
+        >
+          <div className={`w-28 h-20 ${leftColor} rounded-full opacity-60 -mr-6`} />
+          <div className={`w-40 h-24 ${centerColor} rounded-full opacity-75 scale-105`} />
+          <div className={`w-28 h-20 ${rightColor} rounded-full opacity-60 -ml-6`} />
+        </div>
+        <svg
+          className="absolute inset-0 w-full h-full overflow-visible"
+          fill="none"
+          viewBox="0 0 430 120"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="20" x2="410" y1="80" y2="80">
+              <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.3" />
+              <stop offset="25%" stopColor="#818cf8" stopOpacity="0.85" />
+              <stop offset="48%" stopColor="#ffffff" stopOpacity="1" />
+              <stop offset="52%" stopColor="#ffffff" stopOpacity="1" />
+              <stop offset="75%" stopColor="#f43f5e" stopOpacity="0.85" />
+              <stop offset="100%" stopColor="#e11d48" stopOpacity="0.25" />
+            </linearGradient>
+          </defs>
+          <path
+            className="luminous-arc-path"
+            d="M 12,96 C 110,24 320,24 418,96"
+            stroke={`url(#${gradId})`}
+          />
+          <path
+            d="M 12,96 C 110,24 320,24 418,96"
+            stroke={`url(#${gradId})`}
+            strokeOpacity="0.32"
+            strokeWidth="3"
+            style={{ filter: "blur(5px)" }}
+          />
+        </svg>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Chromatic Underglow Blurs */}
+      <div
+        className={`absolute w-[120%] h-[230px] -left-[10%] top-4 pointer-events-none blur-[46px] mix-blend-screen flex items-center justify-center transition-opacity duration-500 ${
+          isActive ? "aurora-pulse-active opacity-95" : "aurora-pulse opacity-85"
+        }`}
+      >
+        <div className={`w-36 h-28 ${leftColor} rounded-full opacity-65 -mr-8 transition-colors duration-500`} />
+        <div className={`w-48 h-40 ${centerColor} rounded-full opacity-90 scale-110 transition-colors duration-500`} />
+        <div className={`w-40 h-32 ${rightColor} rounded-full opacity-70 -ml-10 transition-colors duration-500`} />
+      </div>
+
+      {/* Luminous Curved Horizon SVG */}
+      <svg
+        className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
+        fill="none"
+        viewBox="0 0 430 280"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="20" x2="410" y1="200" y2="200">
+            <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.3" />
+            <stop offset="25%" stopColor="#818cf8" stopOpacity="0.85" />
+            <stop offset="48%" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="52%" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="75%" stopColor={state === "listening" ? "#4edea3" : "#f43f5e"} stopOpacity="0.85" />
+            <stop offset="100%" stopColor="#e11d48" stopOpacity="0.25" />
+          </linearGradient>
+          <radialGradient cx="50%" cy="100%" id={occId} r="70%">
+            <stop offset="20%" stopColor="#000000" stopOpacity="0.9" />
+            <stop offset="90%" stopColor="#000000" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <path
+          className="luminous-arc-path"
+          d="M 12,192 C 110,104 320,104 418,192"
+          stroke={`url(#${gradId})`}
+        />
+        <path
+          d="M 12,192 C 110,104 320,104 418,192"
+          stroke={`url(#${gradId})`}
+          strokeOpacity="0.3"
+          strokeWidth="4"
+          style={{ filter: "blur(6px)" }}
+        />
+        <ellipse cx="215" cy="230" fill={`url(#${occId})`} rx="200" ry="72" />
+      </svg>
+    </>
+  );
+}
+
+export function AudioOrb({ state, isMuted, onToggleMic, caption, compact = false }: AudioOrbProps) {
+  const statusLabel: Record<AgentState, string> = {
+    idle: "Tap to speak",
+    listening: "Listening to order...",
     thinking: "Checking menu...",
     speaking: "Speaking...",
   };
 
+  const ringClass =
+    state === "listening"
+      ? "ring-4 ring-emerald-400/50 border-emerald-400/60"
+      : state === "speaking"
+      ? "ring-4 ring-fuchsia-400/40 border-white/40"
+      : state === "thinking"
+      ? "ring-2 ring-indigo-400/50 border-white/30"
+      : "border-white/20 group-hover:border-white/40";
+
   return (
-    <div className="flex flex-col items-center justify-center py-6 px-4 select-none">
-      {/* Outer Pulsing Waves */}
-      <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64">
-        {state === "listening" && (
-          <>
-            <motion.div
-              animate={{ scale: [1, 1.35, 1], opacity: [0.3, 0.7, 0.3] }}
-              transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
-              className={`absolute inset-0 rounded-full bg-gradient-to-r ${stateGradients.listening} blur-xl`}
-            />
-            <motion.div
-              animate={{ scale: [1, 1.5, 1], opacity: [0.15, 0.45, 0.15] }}
-              transition={{ repeat: Infinity, duration: 2.8, ease: "easeInOut", delay: 0.3 }}
-              className="absolute -inset-4 rounded-full border border-emerald-500/30 blur-sm"
-            />
-          </>
-        )}
+    <div
+      className={`relative w-full flex flex-col items-center justify-center overflow-visible select-none ${
+        compact ? "h-[190px]" : "h-[240px]"
+      }`}
+    >
+      <HorizonGlowArc state={state} variant="hero" />
 
-        {state === "speaking" && (
-          <motion.div
-            animate={{ scale: [1, 1.25, 1.05, 1.3, 1], opacity: [0.4, 0.8, 0.5, 0.9, 0.4] }}
-            transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
-            className={`absolute inset-0 rounded-full bg-gradient-to-r ${stateGradients.speaking} blur-xl`}
-          />
-        )}
-
-        {state === "thinking" && (
-          <motion.div
-            animate={{ rotate: 360 }}
-            transition={{ repeat: Infinity, duration: 3, ease: "linear" }}
-            className="absolute inset-2 rounded-full border-2 border-dashed border-amber-400/40"
-          />
-        )}
-
-        {/* Central Clickable Orb */}
-        <motion.button
+      {/* Center Ambient Mic Trigger */}
+      <div className={`relative z-20 flex flex-col items-center ${compact ? "mt-14" : "mt-20"}`}>
+        <button
+          aria-label="Microphone Interaction"
+          type="button"
           onClick={onToggleMic}
-          whileTap={{ scale: 0.94 }}
-          whileHover={{ scale: 1.03 }}
-          className={`relative z-10 w-28 h-28 sm:w-32 sm:h-32 rounded-full flex flex-col items-center justify-center text-white shadow-2xl transition-all duration-500 cursor-pointer ${
-            orbColors[state]
-          } ${isMuted ? "grayscale opacity-80" : ""}`}
+          className="group relative w-16 h-16 rounded-full flex items-center justify-center transition-all duration-300 focus:outline-none active:scale-95 cursor-pointer"
         >
-          {state === "listening" ? (
-            <motion.div
-              animate={{ scale: [1, 1.15, 1] }}
-              transition={{ repeat: Infinity, duration: 1.2 }}
-              className="flex items-center justify-center"
-            >
-              <Mic className="w-10 h-10 sm:w-12 sm:h-12" />
-            </motion.div>
-          ) : state === "thinking" ? (
-            <Loader2 className="w-10 h-10 sm:w-12 sm:h-12 animate-spin" />
-          ) : state === "speaking" ? (
-            <Volume2 className="w-10 h-10 sm:w-12 sm:h-12" />
-          ) : isMuted ? (
-            <MicOff className="w-9 h-9" />
-          ) : (
-            <Mic className="w-10 h-10 sm:w-12 sm:h-12" />
-          )}
+          <div
+            className={`absolute inset-0 rounded-full bg-white/10 glass-pill border transition-all ${ringClass}`}
+          />
+          <div
+            className={`absolute -inset-1.5 rounded-full blur-md transition-opacity ${
+              state === "listening"
+                ? "bg-gradient-to-r from-emerald-400/40 via-teal-400/40 to-cyan-400/40 opacity-100"
+                : state === "speaking"
+                ? "bg-gradient-to-r from-cyan-400/40 via-fuchsia-500/40 to-rose-400/40 opacity-100"
+                : "bg-gradient-to-r from-purple-500/25 via-pink-500/35 to-emerald-400/25 opacity-70 group-hover:opacity-100"
+            }`}
+          />
 
-          <span className="text-[10px] font-semibold tracking-wider uppercase mt-1 opacity-90">
-            {isMuted ? "Unmute" : state.toUpperCase()}
+          <span className="relative z-10 text-white/95 group-hover:text-white transition-colors">
+            {state === "thinking" ? (
+              <Loader2 className="w-6 h-6 animate-spin" />
+            ) : state === "speaking" ? (
+              <Volume2 className="w-6 h-6 text-white animate-pulse" />
+            ) : isMuted && state === "idle" ? (
+              <MicOff className="w-6 h-6 text-neutral-300" />
+            ) : (
+              <Mic className={`w-6 h-6 ${state === "listening" ? "text-emerald-300" : "text-white"}`} />
+            )}
           </span>
-        </motion.button>
+        </button>
 
-        {/* Live Audio Level Bars (when listening/speaking) */}
-        {(state === "listening" || state === "speaking") && (
-          <div className="absolute -bottom-2 flex items-center gap-1">
-            {[0.4, 0.8, 1, 0.6, 0.9, 0.5, 0.7].map((heightRatio, i) => (
-              <motion.div
-                key={i}
-                animate={{
-                  height: state === "speaking" ? [8, 24 * heightRatio, 8] : [6, 18 * heightRatio, 6],
-                }}
-                transition={{
-                  repeat: Infinity,
-                  duration: 0.6 + i * 0.1,
-                  ease: "easeInOut",
-                }}
-                className={`w-1 rounded-full ${
-                  state === "speaking" ? "bg-cyan-400" : "bg-emerald-400"
-                }`}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* State Text & Feedback Caption */}
-      <div className="mt-3 text-center max-w-sm">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-neutral-800/80 text-neutral-300 border border-neutral-700/60 backdrop-blur-sm">
-          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-          <span>{statusLabel[state]}</span>
-        </div>
+        <span
+          className={`text-[12px] font-medium tracking-wide mt-2.5 transition-colors ${
+            state === "listening"
+              ? "text-emerald-300"
+              : state === "speaking"
+              ? "text-fuchsia-300"
+              : "text-neutral-400"
+          }`}
+        >
+          {isMuted && state !== "idle" ? "Muted — tap to toggle" : statusLabel[state]}
+        </span>
 
         {caption && (
-          <motion.p
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mt-2.5 text-sm text-neutral-200 font-medium leading-relaxed bg-neutral-900/70 border border-neutral-800 px-4 py-2 rounded-xl backdrop-blur-sm"
-          >
-            "{caption}"
-          </motion.p>
+          <p className="mt-2 px-4 text-center text-xs text-neutral-300 max-w-[300px] line-clamp-2 leading-relaxed">
+            {caption}
+          </p>
         )}
       </div>
     </div>

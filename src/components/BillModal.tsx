@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Receipt, X, ArrowUpRight, QrCode, CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
+import { Receipt, X, ArrowUpRight, QrCode, CheckCircle2, ShieldCheck } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
 interface BillModalProps {
@@ -10,9 +10,16 @@ interface BillModalProps {
   onClose: () => void;
   billData: any;
   onMarkPaid?: () => void;
+  contained?: boolean;
 }
 
-export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalProps) {
+export function BillModal({
+  isOpen,
+  onClose,
+  billData,
+  onMarkPaid,
+  contained = false,
+}: BillModalProps) {
   const [showQr, setShowQr] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
 
@@ -22,6 +29,7 @@ export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalPr
   const restaurant = snapshot.restaurant || {};
   const items = snapshot.items || [];
   const upiIntentUri = billData.upiIntentUri || snapshot.upiIntentUri || "";
+  const posClass = contained ? "absolute" : "fixed";
 
   const handlePayViaUpi = () => {
     if (upiIntentUri) {
@@ -36,66 +44,70 @@ export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalPr
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div
+        className={`${posClass} inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-md`}
+      >
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 10 }}
+          initial={{ opacity: 0, scale: 0.96, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-3xl p-6 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden"
+          exit={{ opacity: 0, scale: 0.96, y: 10 }}
+          className="w-full max-w-md bg-neutral-950 border border-white/15 rounded-3xl p-5 shadow-2xl flex flex-col max-h-[92%]"
         >
           {/* Header */}
-          <div className="flex items-center justify-between pb-3 border-b border-neutral-800">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-full bg-white/10 border border-white/15 text-white flex items-center justify-center">
                 <Receipt className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="font-bold text-white text-sm">Tax Invoice & Settlement</h3>
+                <h3 className="font-medium text-white text-sm">Tax Invoice</h3>
                 <p className="text-[11px] text-neutral-400">
                   Table {snapshot.tableNumber} • {snapshot.invoiceNumber}
                 </p>
               </div>
             </div>
-            <button onClick={onClose} className="p-1 rounded-full text-neutral-400 hover:text-white">
-              <X className="w-5 h-5" />
+            <button
+              onClick={onClose}
+              className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Invoice Body */}
           <div className="flex-1 overflow-y-auto py-3 space-y-3 no-scrollbar text-xs">
-            {/* Restaurant Info */}
-            <div className="text-center p-3 rounded-2xl bg-neutral-950/60 border border-neutral-800/80">
-              <h4 className="font-bold text-neutral-100 text-sm">
+            <div className="text-center p-3 rounded-2xl bg-white/[0.03] border border-white/10">
+              <h4 className="font-medium text-white text-sm">
                 {restaurant.name || "The Spice Harbor & Coastal Grill"}
               </h4>
               <p className="text-[11px] text-neutral-400 mt-0.5">{restaurant.address}</p>
-              <div className="flex items-center justify-center gap-3 mt-2 text-[10px] text-neutral-400 font-mono">
+              <div className="flex items-center justify-center gap-3 mt-2 text-[10px] text-neutral-500 font-mono">
                 <span>GSTIN: {restaurant.gstin || "27AAACG0123M1Z2"}</span>
                 <span>FSSAI: {restaurant.fssaiLicense || "11521019000123"}</span>
               </div>
             </div>
 
-            {/* Itemized Order Breakdown */}
-            <div className="space-y-1.5 border-t border-b border-neutral-800/80 py-2.5">
-              <div className="flex justify-between font-semibold text-neutral-400 pb-1">
+            <div className="space-y-1.5 border-t border-b border-white/10 py-2.5">
+              <div className="flex justify-between font-medium text-neutral-400 pb-1 text-[11px]">
                 <span>Item</span>
-                <span>Qty & Rate</span>
+                <span>Qty &amp; Rate</span>
                 <span>Amount</span>
               </div>
               {items.map((item: any, i: number) => (
                 <div key={i} className="flex justify-between text-neutral-300 py-0.5">
                   <div className="flex-1 pr-2">
-                    <span className="font-medium text-neutral-100">{item.dishName}</span>
+                    <span className="font-medium text-white">{item.dishName}</span>
                     <span className="text-[10px] text-neutral-400 block">({item.variantName})</span>
                   </div>
-                  <span className="text-neutral-400 px-2">{item.quantity} × ₹{item.unitPrice}</span>
-                  <span className="font-medium text-neutral-200">₹{item.totalPrice}</span>
+                  <span className="text-neutral-400 px-2 tabular-nums">
+                    {item.quantity} × ₹{item.unitPrice}
+                  </span>
+                  <span className="font-medium text-white tabular-nums">₹{item.totalPrice}</span>
                 </div>
               ))}
             </div>
 
-            {/* Statutory Tax Calculations */}
-            <div className="space-y-1 text-neutral-300 bg-neutral-950/40 p-3 rounded-xl border border-neutral-800/60 font-mono">
+            <div className="space-y-1 text-neutral-300 bg-white/[0.03] p-3 rounded-xl border border-white/10 font-mono">
               <div className="flex justify-between">
                 <span>Subtotal</span>
                 <span>₹{snapshot.subTotal}</span>
@@ -108,20 +120,19 @@ export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalPr
                 <span>SGST (2.5%)</span>
                 <span>₹{snapshot.sgstAmount}</span>
               </div>
-              <div className="flex justify-between pt-1 border-t border-neutral-800 text-sm font-bold text-amber-400">
+              <div className="flex justify-between pt-1.5 border-t border-white/10 text-sm font-semibold text-white">
                 <span>Grand Total (Inc. 5% GST)</span>
-                <span>₹{snapshot.totalAmount}</span>
+                <span className="text-emerald-400">₹{snapshot.totalAmount}</span>
               </div>
             </div>
 
-            {/* QR Code Toggle Section */}
             {showQr && (
               <motion.div
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl"
               >
-                <QRCodeSVG value={upiIntentUri} size={180} />
+                <QRCodeSVG value={upiIntentUri} size={160} />
                 <p className="text-[11px] text-black font-semibold mt-2">
                   Scan with GPay, PhonePe, Paytm or BHIM
                 </p>
@@ -130,9 +141,9 @@ export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalPr
             )}
 
             {isPaid && (
-              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 rounded-2xl flex items-center gap-2 text-emerald-300">
+              <div className="p-3 bg-emerald-500/15 border border-emerald-500/40 rounded-2xl flex items-center gap-2 text-emerald-300">
                 <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
-                <span className="font-semibold text-xs">
+                <span className="font-medium text-xs">
                   Payment Received! Thank you for dining with us.
                 </span>
               </div>
@@ -140,41 +151,39 @@ export function BillModal({ isOpen, onClose, billData, onMarkPaid }: BillModalPr
           </div>
 
           {/* Action Buttons */}
-          <div className="pt-3 border-t border-neutral-800 space-y-2">
-            {!isPaid && (
+          <div className="pt-3 border-t border-white/10 space-y-2">
+            {!isPaid ? (
               <>
                 <button
                   onClick={handlePayViaUpi}
-                  className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+                  className="w-full py-3 px-4 rounded-xl bg-white hover:bg-neutral-200 text-black font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <ArrowUpRight className="w-4 h-4" />
-                  <span>Pay via UPI (GPay / PhonePe / Paytm)</span>
+                  <span>Pay via UPI (GPay / PhonePe)</span>
                 </button>
 
                 <div className="flex gap-2">
                   <button
                     onClick={() => setShowQr(!showQr)}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="flex-1 py-2.5 px-3 rounded-xl glass-pill text-neutral-200 hover:text-white font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <QrCode className="w-3.5 h-3.5" />
-                    <span>{showQr ? "Hide QR" : "Show UPI QR"}</span>
+                    <span>{showQr ? "Hide QR" : "UPI QR"}</span>
                   </button>
 
                   <button
                     onClick={handleSimulatePayment}
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-neutral-800 hover:bg-emerald-800/40 text-emerald-400 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
                     <span>Simulate Paid</span>
                   </button>
                 </div>
               </>
-            )}
-
-            {isPaid && (
+            ) : (
               <button
                 onClick={onClose}
-                className="w-full py-3 rounded-xl bg-neutral-800 text-white font-medium text-xs hover:bg-neutral-700"
+                className="w-full py-3 rounded-xl bg-white text-black font-semibold text-xs hover:bg-neutral-200 cursor-pointer"
               >
                 Close Receipt
               </button>
