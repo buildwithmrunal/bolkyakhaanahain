@@ -51,6 +51,7 @@ model Session {
   vegCount            Int?       // Vegetarian count (e.g. 2)
   nonVegCount         Int?       // Non-Vegetarian count (e.g. 2)
   onboardingCompleted Boolean    @default(false)
+  assistanceRequestedAt DateTime?
   cartItems           CartItem[]
   orders              Order[]
   bills               Bill[]

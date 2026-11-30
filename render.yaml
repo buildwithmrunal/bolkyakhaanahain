@@ -1,0 +1,56 @@
+services:
+  - type: web
+    name: bolkyakhaanahain
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_VOICE_TRANSPORT
+        value: livekit
+      - key: ALLOW_UNSIGNED_QR_DEV
+        value: "false"
+      - key: STAFF_PIN
+        value: "1234"
+      - key: LIVEKIT_AGENT_NAME
+        value: bolkya-voice-waiter
+      - key: LIVEKIT_IDLE_TIMEOUT_SECONDS
+        value: "60"
+      - key: OPENAI_REALTIME_MODEL
+        value: gpt-realtime-2.1-mini
+      - key: OPENAI_REALTIME_VOICE
+        value: cedar
+      - key: OPENAI_TRANSCRIPTION_MODEL
+        value: gpt-4o-mini-transcribe
+      - key: OPENAI_NOISE_REDUCTION
+        value: near_field
+      - key: DATABASE_URL
+        sync: false
+      - key: QR_HMAC_SECRET
+        generateValue: true
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false
+      - key: NEXT_PUBLIC_RESTAURANT_NAME
+        sync: false
+      - key: NEXT_PUBLIC_RESTAURANT_TAGLINE
+        sync: false
+      - key: NEXT_PUBLIC_RESTAURANT_ADDRESS
+        sync: false
+      - key: NEXT_PUBLIC_RESTAURANT_GSTIN
+        sync: false
+      - key: NEXT_PUBLIC_RESTAURANT_FSSAI
+        sync: false
+      - key: NEXT_PUBLIC_UPI_VPA
+        sync: false
+      - key: NEXT_PUBLIC_UPI_NAME
+        sync: false
