@@ -1352,13 +1352,17 @@ export async function handlePlaceOrder(
  * 6. Request Bill & Generate Statutory GST + NPCI UPI Settlement (Idempotent)
  */
 export async function handleRequestBill(ctx: AgentContext) {
-  const session = await resolveActiveSession(ctx, { createIfMissing: false });
-  if (!session) {
-    return { success: false, message: "No active session found for this table." };
+  let targetSessionId = ctx.sessionId;
+  if (!targetSessionId) {
+    const session = await resolveActiveSession(ctx, { createIfMissing: false });
+    if (!session) {
+      return { success: false, message: "No active session found for this table." };
+    }
+    targetSessionId = session.id;
   }
 
   const fullSession = await prisma.session.findUnique({
-    where: { id: session.id },
+    where: { id: targetSessionId },
     include: {
       table: { include: { restaurant: true } },
       orders: {
@@ -1368,7 +1372,7 @@ export async function handleRequestBill(ctx: AgentContext) {
     },
   });
 
-  if (!fullSession) {
+  if (!fullSession || fullSession.status !== "ACTIVE" || fullSession.table.tableNumber !== ctx.tableNumber) {
     return { success: false, message: "No active session found for this table." };
   }
 

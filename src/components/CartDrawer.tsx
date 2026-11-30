@@ -156,12 +156,13 @@ export function CartDrawer({
             <div className="p-5 pt-3 border-t border-white/10 bg-black/80 flex flex-col gap-2">
               {items.length > 0 && (
                 <button
+                  type="button"
                   disabled={isSubmitting}
                   onClick={onConfirmOrder}
                   className="w-full py-3.5 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-black font-semibold text-xs flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(78,222,163,0.35)] active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
                 >
-                  <Utensils className="w-4 h-4" />
-                  <span>
+                  <Utensils className="w-4 h-4 pointer-events-none" />
+                  <span className="pointer-events-none">
                     {isSubmitting
                       ? "Sending to Kitchen..."
                       : `Send ${totalCount} ${totalCount === 1 ? "Item" : "Items"} to Kitchen (₹${subTotal})`}
@@ -171,14 +172,15 @@ export function CartDrawer({
 
               {hasConfirmedOrders && onGenerateBill && (
                 <button
+                  type="button"
                   onClick={() => {
                     onClose();
                     onGenerateBill();
                   }}
-                  className="w-full py-2.5 px-4 rounded-xl glass-pill text-neutral-200 hover:text-white font-medium text-xs flex items-center justify-center gap-2 border border-white/10 active:scale-[0.98] transition cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl glass-pill text-neutral-200 hover:text-white hover:bg-white/10 font-medium text-xs flex items-center justify-center gap-2 border border-white/10 active:scale-[0.98] transition cursor-pointer"
                 >
-                  <Receipt className="w-3.5 h-3.5 text-fuchsia-400" />
-                  <span>Generate Bill &amp; Pay</span>
+                  <Receipt className="w-3.5 h-3.5 text-fuchsia-400 pointer-events-none" />
+                  <span className="pointer-events-none">Generate Invoice Bill</span>
                 </button>
               )}
             </div>

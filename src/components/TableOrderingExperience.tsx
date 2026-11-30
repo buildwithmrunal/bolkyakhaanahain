@@ -80,6 +80,7 @@ export function TableOrderingExperience({
   // Billing State
   const [billData, setBillData] = useState<any>(null);
   const [isBillModalOpen, setIsBillModalOpen] = useState(false);
+  const [isGeneratingBill, setIsGeneratingBill] = useState(false);
 
   // Waiter Serving Notification
   const [servingAlert, setServingAlert] = useState<{
@@ -610,8 +611,62 @@ export function TableOrderingExperience({
     }
   };
 
-  // 8. Generate Bill Action
+  // 8. Generate Bill Action (Instant Modal Preview + Authoritative DB Sync)
   const handleOpenBill = async () => {
+    const itemsSnapshot = allConfirmedItems.map((i: any) => ({
+      dishName: i.menuItem?.name || i.dishName,
+      variantName: i.portionVariant?.variantName || i.variantName || "Regular",
+      quantity: i.quantity,
+      unitPrice: i.unitPrice,
+      totalPrice: i.totalPrice,
+      customNotes: i.customNotes,
+    }));
+
+    if (itemsSnapshot.length === 0) {
+      alert("No confirmed orders to bill yet.");
+      return;
+    }
+
+    const subTotal = Math.round(
+      itemsSnapshot.reduce((s: number, i: any) => s + (i.totalPrice || 0), 0) * 100
+    ) / 100;
+
+    // If an up-to-date persisted bill is already loaded, open immediately
+    const cachedSubTotal = billData?.snapshot?.subTotal ?? billData?.bill?.subTotal;
+    if (billData && cachedSubTotal === subTotal && (billData.upiIntentUri || billData.snapshot?.upiIntentUri)) {
+      setIsBillModalOpen(true);
+      return;
+    }
+
+    // Show instant GST invoice preview immediately while saving official bill in DB
+    const gstRate = restaurant?.gstRatePercent || 5.0;
+    const cgstAmount = Math.round(((subTotal * (gstRate / 2)) / 100) * 100) / 100;
+    const sgstAmount = Math.round(((subTotal * (gstRate / 2)) / 100) * 100) / 100;
+    const totalAmount = Math.round((subTotal + cgstAmount + sgstAmount) * 100) / 100;
+
+    setBillData({
+      isSyncing: true,
+      snapshot: {
+        restaurant: {
+          name: restaurant?.name || "The Spice Harbor & Coastal Grill",
+          address: restaurant?.address || "",
+          gstin: restaurant?.gstin || "27AAACG0123M1Z2",
+          fssaiLicense: restaurant?.fssaiLicense || "11521019000123",
+        },
+        tableNumber,
+        invoiceNumber: "Generating...",
+        items: itemsSnapshot,
+        subTotal,
+        cgstAmount,
+        sgstAmount,
+        totalAmount,
+        upiVpa: restaurant?.upiVpa || "spiceharbor@icici",
+      },
+    });
+    setIsBillModalOpen(true);
+
+    if (isGeneratingBill) return;
+    setIsGeneratingBill(true);
     try {
       const res = await fetchWithSession("/api/billing", {
         method: "POST",
@@ -625,12 +680,14 @@ export function TableOrderingExperience({
       const data = await res.json();
       if (res.ok) {
         setBillData(data);
-        setIsBillModalOpen(true);
       } else {
+        setIsBillModalOpen(false);
         alert(data.error || "No confirmed orders to bill yet.");
       }
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsGeneratingBill(false);
     }
   };
 
@@ -867,7 +924,7 @@ export function TableOrderingExperience({
           </header>
 
           {/* Upper Ambient Space + Horizon Center */}
-          <div className="flex-1 overflow-y-auto no-scrollbar px-5 flex flex-col justify-between">
+          <div className="relative z-10 flex-1 overflow-y-auto no-scrollbar px-5 flex flex-col justify-between">
             <section className="relative z-10 pt-3 flex flex-col items-center text-center">
               <div className="flex items-center gap-2 mb-1.5 flex-wrap justify-center">
                 <span className="text-[11px] uppercase tracking-[0.2em] font-medium text-emerald-400/90">
@@ -956,14 +1013,15 @@ export function TableOrderingExperience({
           </div>
 
           {/* Bottom State-Aware Controls & Swipe-to-Chat Pill */}
-          <footer className="relative z-20 px-5 pb-4 pt-2 flex flex-col gap-2 bg-gradient-to-t from-black via-black/90 to-transparent">
+          <footer className="relative z-30 px-5 pb-4 pt-2 flex flex-col gap-2 bg-gradient-to-t from-black via-black/95 to-transparent">
             {cart.length > 0 && (
               <button
+                type="button"
                 disabled={isSubmittingOrder}
                 onClick={handleConfirmOrder}
-                className="group w-full overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 p-[1px] transition-all shadow-[0_0_24px_rgba(16,185,129,0.25)] active:scale-[0.98] cursor-pointer"
+                className="group relative w-full overflow-hidden rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 p-[1px] transition-all shadow-[0_0_24px_rgba(16,185,129,0.25)] hover:shadow-[0_0_28px_rgba(16,185,129,0.45)] active:scale-[0.98] disabled:opacity-60 cursor-pointer"
               >
-                <div className="flex items-center justify-between px-4 py-2.5 bg-[#09120e]/95 rounded-[15px]">
+                <div className="pointer-events-none flex items-center justify-between px-4 py-2.5 bg-[#09120e]/95 group-hover:bg-[#0d1c15] rounded-[15px] transition-colors">
                   <div className="flex items-center gap-2.5">
                     <span className="w-7 h-7 rounded-xl bg-emerald-400/20 text-emerald-300 flex items-center justify-center">
                       <UtensilsCrossed className="w-4 h-4" />
@@ -984,25 +1042,27 @@ export function TableOrderingExperience({
 
             {allConfirmedItems.length > 0 && (
               <button
+                type="button"
+                disabled={isGeneratingBill}
                 onClick={handleOpenBill}
-                className="group w-full rounded-2xl glass-pill border border-purple-500/30 bg-purple-950/20 hover:bg-purple-900/30 px-4 py-2.5 flex items-center justify-between transition active:scale-[0.98] cursor-pointer"
+                className="group relative w-full rounded-2xl glass-pill border border-purple-500/35 bg-purple-950/25 hover:bg-purple-900/40 hover:border-purple-400/60 px-4 py-2.5 flex items-center justify-between transition active:scale-[0.98] disabled:opacity-60 cursor-pointer"
               >
-                <div className="flex items-center gap-2.5">
+                <div className="pointer-events-none flex items-center gap-2.5">
                   <span className="w-7 h-7 rounded-xl bg-purple-500/20 text-purple-300 flex items-center justify-center">
                     <Receipt className="w-4 h-4" />
                   </span>
                   <div className="text-left">
                     <span className="text-xs font-medium text-white block">
-                      Generate Bill &amp; Pay
+                      {isGeneratingBill ? "Generating Invoice..." : "Generate Invoice Bill"}
                     </span>
-                    <span className="text-[10px] text-purple-300/75">
+                    <span className="text-[10px] text-purple-300/80">
                       {allConfirmedItems.length} confirmed • ₹{confirmedTotalPrice}
                     </span>
                   </div>
                 </div>
-                <span className="text-[11px] text-purple-300 flex items-center gap-0.5">
-                  Checkout
-                  <ChevronRight className="w-3.5 h-3.5" />
+                <span className="pointer-events-none text-[11px] text-purple-300 flex items-center gap-0.5">
+                  {isGeneratingBill ? "Please wait" : "Pay"}
+                  <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                 </span>
               </button>
             )}
@@ -1234,30 +1294,38 @@ export function TableOrderingExperience({
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
               {cart.length > 0 && (
                 <button
+                  type="button"
                   disabled={isSubmittingOrder}
                   onClick={handleConfirmOrder}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-medium whitespace-nowrap active:scale-95 transition cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-medium whitespace-nowrap active:scale-95 transition cursor-pointer"
                 >
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Send to Kitchen ({totalCartCount})</span>
+                  <CheckCircle2 className="w-3 h-3 pointer-events-none" />
+                  <span className="pointer-events-none">
+                    {isSubmittingOrder ? "Sending..." : `Send to Kitchen (${totalCartCount})`}
+                  </span>
                 </button>
               )}
 
               <button
+                type="button"
                 onClick={() => setIsCartOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white text-[11px] font-medium whitespace-nowrap active:scale-95 transition cursor-pointer"
               >
-                <Utensils className="w-3 h-3 text-emerald-400" />
-                <span>View Cart</span>
+                <Utensils className="w-3 h-3 text-emerald-400 pointer-events-none" />
+                <span className="pointer-events-none">View Cart</span>
               </button>
 
               {allConfirmedItems.length > 0 && (
                 <button
+                  type="button"
+                  disabled={isGeneratingBill}
                   onClick={handleOpenBill}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 hover:text-white text-[11px] font-medium whitespace-nowrap active:scale-95 transition cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/35 text-purple-200 hover:text-white text-[11px] font-medium whitespace-nowrap active:scale-95 transition cursor-pointer"
                 >
-                  <Receipt className="w-3 h-3 text-fuchsia-400" />
-                  <span>Generate Bill</span>
+                  <Receipt className="w-3 h-3 text-fuchsia-400 pointer-events-none" />
+                  <span className="pointer-events-none">
+                    {isGeneratingBill ? "Generating..." : "Generate Invoice Bill"}
+                  </span>
                 </button>
               )}
 

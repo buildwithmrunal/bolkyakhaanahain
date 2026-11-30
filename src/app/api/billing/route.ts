@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       tableNumber: auth.session.tableNumber,
       restaurantId: auth.session.restaurantId,
       publishData: async (event) => {
-        await publishRoomEvent(auth.session.livekitRoomName, event);
+        void publishRoomEvent(auth.session.livekitRoomName, event);
       },
     });
 

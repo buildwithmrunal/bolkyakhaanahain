@@ -29,6 +29,7 @@ export function BillModal({
   const restaurant = snapshot.restaurant || {};
   const items = snapshot.items || [];
   const upiIntentUri = billData.upiIntentUri || snapshot.upiIntentUri || "";
+  const isSyncing = Boolean(billData.isSyncing && !upiIntentUri);
   const posClass = contained ? "absolute" : "fixed";
 
   const handlePayViaUpi = () => {
@@ -155,28 +156,35 @@ export function BillModal({
             {!isPaid ? (
               <>
                 <button
+                  type="button"
+                  disabled={isSyncing}
                   onClick={handlePayViaUpi}
-                  className="w-full py-3 px-4 rounded-xl bg-white hover:bg-neutral-200 text-black font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+                  className="w-full py-3 px-4 rounded-xl bg-white hover:bg-neutral-200 disabled:opacity-60 text-black font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
                 >
-                  <ArrowUpRight className="w-4 h-4" />
-                  <span>Pay via UPI (GPay / PhonePe)</span>
+                  <ArrowUpRight className="w-4 h-4 pointer-events-none" />
+                  <span className="pointer-events-none">
+                    {isSyncing ? "Preparing UPI Settlement..." : "Pay via UPI (GPay / PhonePe)"}
+                  </span>
                 </button>
 
                 <div className="flex gap-2">
                   <button
+                    type="button"
+                    disabled={isSyncing}
                     onClick={() => setShowQr(!showQr)}
-                    className="flex-1 py-2.5 px-3 rounded-xl glass-pill text-neutral-200 hover:text-white font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    className="flex-1 py-2.5 px-3 rounded-xl glass-pill text-neutral-200 hover:text-white disabled:opacity-50 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>{showQr ? "Hide QR" : "UPI QR"}</span>
+                    <QrCode className="w-3.5 h-3.5 pointer-events-none" />
+                    <span className="pointer-events-none">{showQr ? "Hide QR" : "UPI QR"}</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={handleSimulatePayment}
                     className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-medium text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Simulate Paid</span>
+                    <ShieldCheck className="w-3.5 h-3.5 pointer-events-none" />
+                    <span className="pointer-events-none">Simulate Paid</span>
                   </button>
                 </div>
               </>
