@@ -40,17 +40,3 @@ services:
         sync: false
       - key: NEXT_PUBLIC_APP_URL
         sync: false
-      - key: NEXT_PUBLIC_RESTAURANT_NAME
-        sync: false
-      - key: NEXT_PUBLIC_RESTAURANT_TAGLINE
-        sync: false
-      - key: NEXT_PUBLIC_RESTAURANT_ADDRESS
-        sync: false
-      - key: NEXT_PUBLIC_RESTAURANT_GSTIN
-        sync: false
-      - key: NEXT_PUBLIC_RESTAURANT_FSSAI
-        sync: false
-      - key: NEXT_PUBLIC_UPI_VPA
-        sync: false
-      - key: NEXT_PUBLIC_UPI_NAME
-        sync: false
