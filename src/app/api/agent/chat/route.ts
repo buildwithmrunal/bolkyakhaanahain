@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import prisma from "@/lib/prisma";
 import { processCustomerSpeech } from "@/agent/voiceEngine";
 import { authorizeTableSession } from "@/lib/sessionAuth";
 
@@ -26,6 +27,34 @@ export async function POST(req: NextRequest) {
       conversationHistory || [],
       auth.session.sessionId
     );
+
+    // Persist to ChatMessage in PostgreSQL for cross-device/refresh consistency
+    try {
+      await prisma.chatMessage.createMany({
+        data: [
+          {
+            sessionId: auth.session.sessionId,
+            sender: "user",
+            content: message.trim(),
+            source: "text",
+            createdAt: new Date(),
+          },
+          {
+            sessionId: auth.session.sessionId,
+            sender: "waiter",
+            content: result.assistantResponse,
+            source: "text",
+            metadata: JSON.stringify({
+              actionTaken: result.actionTaken,
+              placedOrder: result.placedOrder,
+            }),
+            createdAt: new Date(),
+          },
+        ],
+      });
+    } catch (saveErr) {
+      console.warn("[AgentChat] Failed to auto-save ChatMessage to DB:", saveErr);
+    }
 
     return NextResponse.json(result);
   } catch (error: unknown) {

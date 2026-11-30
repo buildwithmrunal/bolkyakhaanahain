@@ -23,6 +23,7 @@ services:
       dockerfile: Dockerfile.web
     container_name: spice_web
     restart: always
+    command: sh -c "npx prisma db push --skip-generate && npm start"
     depends_on:
       postgres:
         condition: service_healthy

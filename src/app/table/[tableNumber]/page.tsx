@@ -15,6 +15,8 @@ import {
   Volume2,
   VolumeX,
   MicOff,
+  Mic,
+  MessageSquare,
 } from "lucide-react";
 import { AudioOrb, AgentState } from "@/components/AudioOrb";
 import { DisambiguationCarousel } from "@/components/DisambiguationCarousel";
@@ -22,7 +24,8 @@ import { OutOfStockAlert } from "@/components/OutOfStockAlert";
 import { CartDrawer } from "@/components/CartDrawer";
 import { BillModal } from "@/components/BillModal";
 import { ServingNotification } from "@/components/ServingNotification";
-import { CartItem } from "@/lib/types";
+import { TableChatView } from "@/components/TableChatView";
+import { CartItem, ChatMessageDTO } from "@/lib/types";
 import { useLiveKitVoiceAgent } from "@/hooks/useLiveKitVoiceAgent";
 
 function TableOrderingContent() {
@@ -70,10 +73,89 @@ function TableOrderingContent() {
   const [textMessage, setTextMessage] = useState("");
   const [showMicHelp, setShowMicHelp] = useState(false);
 
+  // Mode Switcher & Persistent Chat State
+  const [activeTab, setActiveTab] = useState<"voice" | "chat">("voice");
+  const [chatMessages, setChatMessages] = useState<ChatMessageDTO[]>([]);
+  const [voiceFailoverNotice, setVoiceFailoverNotice] = useState<string | null>(null);
+  const [isChatThinking, setIsChatThinking] = useState(false);
+
   const recognitionRef = useRef<any>(null);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
   const isListeningRef = useRef<boolean>(false);
+
+  // Helper for persistent session storage
+  const getStorageKey = (sessionId?: string) =>
+    `bolkya_chat_${tableNumber}_${sessionId || session?.id || "active"}`;
+
+  const appendChatMessage = (
+    msg: Omit<ChatMessageDTO, "id" | "createdAt"> & { id?: string; createdAt?: string }
+  ) => {
+    const fullMsg: ChatMessageDTO = {
+      id: msg.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      sender: msg.sender,
+      content: msg.content,
+      source: msg.source,
+      metadata: msg.metadata || null,
+      createdAt: msg.createdAt || new Date().toISOString(),
+    };
+
+    setChatMessages((prev) => {
+      const isDuplicate = prev.some(
+        (p) =>
+          p.id === fullMsg.id ||
+          (p.sender === fullMsg.sender &&
+            p.content.trim() === fullMsg.content.trim() &&
+            Math.abs(new Date(p.createdAt).getTime() - new Date(fullMsg.createdAt).getTime()) < 3000)
+      );
+      if (isDuplicate) return prev;
+      const updated = [...prev, fullMsg];
+      if (typeof window !== "undefined") {
+        try {
+          sessionStorage.setItem(getStorageKey(), JSON.stringify(updated.slice(-50)));
+        } catch {}
+      }
+      return updated;
+    });
+
+    void fetch(`/api/table/${tableNumber}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: fullMsg }),
+    }).catch(() => {});
+  };
+
+  const fetchChatHistory = async (sessionId?: string) => {
+    const key = getStorageKey(sessionId);
+    if (typeof window !== "undefined") {
+      try {
+        const cached = sessionStorage.getItem(key);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setChatMessages(parsed);
+          }
+        }
+      } catch {}
+    }
+
+    try {
+      const res = await fetch(`/api/table/${tableNumber}/chat`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          setChatMessages(data.messages);
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(key, JSON.stringify(data.messages.slice(-50)));
+            } catch {}
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Chat history fetch error:", err);
+    }
+  };
 
   // 1. Fetch Table & Session Details
   const fetchSessionData = async () => {
@@ -96,6 +178,7 @@ function TableOrderingContent() {
       setTableInfo(data.table);
       setRestaurant(data.restaurant);
       setSession(data.session);
+      void fetchChatHistory(data.session?.id);
 
       if (data.session?.cart && Array.isArray(data.session.cart)) {
         setCart(data.session.cart);
@@ -167,6 +250,13 @@ function TableOrderingContent() {
   const handleSendMessage = async (msg: string) => {
     if (!msg.trim()) return;
 
+    appendChatMessage({
+      sender: "user",
+      content: msg,
+      source: "text",
+    });
+
+    setIsChatThinking(true);
     setAgentState("thinking");
     setCaption(`"${msg}"`);
 
@@ -189,16 +279,49 @@ function TableOrderingContent() {
       });
 
       const data = await res.json();
+      setIsChatThinking(false);
 
-      // Update response caption & speak it
+      // Update response caption & speak it if in voice tab
       setCaption(data.assistantResponse);
-      speakText(data.assistantResponse);
+      if (activeTab === "voice") {
+        speakText(data.assistantResponse);
+      }
 
       // Record assistant turn in conversation context
       setConversationHistory((prev) => [
         ...prev,
         { role: "assistant" as const, content: data.assistantResponse },
       ]);
+
+      let cardsToAdd: any[] = [];
+      // Handle Disambiguation Cards
+      if (data.actionTaken === "SHOW_MENU_CARDS") {
+        const menuRes = await fetch(`/api/menu?q=${encodeURIComponent(msg)}`);
+        const menuData = await menuRes.json();
+        if (menuData.items && menuData.items.length > 0) {
+          cardsToAdd = menuData.items.slice(0, 5);
+          setSuggestedCards(cardsToAdd);
+          setCarouselTitle(`Options for "${msg}"`);
+        }
+      }
+
+      // Append assistant message to persistent chat thread
+      appendChatMessage({
+        sender: "waiter",
+        content: data.assistantResponse,
+        source: "text",
+        metadata: {
+          actionTaken: data.actionTaken,
+          cards: cardsToAdd.length > 0 ? cardsToAdd : undefined,
+          outOfStock:
+            data.actionTaken === "OUT_OF_STOCK_ALERT"
+              ? {
+                  requestedItem: data.outOfStockItems?.[0] || "Requested item",
+                  alternatives: data.alternativeItems || [],
+                }
+              : undefined,
+        },
+      });
 
       // Handle Cart Updates
       if (data.updatedCart) {
@@ -208,16 +331,6 @@ function TableOrderingContent() {
       // Handle Party Profile update
       if (data.actionTaken === "PARTY_PROFILE_UPDATED") {
         fetchSessionData();
-      }
-
-      // Handle Disambiguation Cards
-      if (data.actionTaken === "SHOW_MENU_CARDS") {
-        const menuRes = await fetch(`/api/menu?q=${encodeURIComponent(msg)}`);
-        const menuData = await menuRes.json();
-        if (menuData.items && menuData.items.length > 0) {
-          setSuggestedCards(menuData.items.slice(0, 5));
-          setCarouselTitle(`Options for "${msg}"`);
-        }
       }
 
       // Handle Out of Stock Alert
@@ -242,8 +355,16 @@ function TableOrderingContent() {
       }
     } catch (err) {
       console.error("Chat error:", err);
-      setCaption("Sorry, I had trouble processing that. Please try again.");
+      setIsChatThinking(false);
+      const fallbackText = "Sorry, I had trouble processing that. Please try again.";
+      setCaption(fallbackText);
       setAgentState("idle");
+      appendChatMessage({
+        sender: "waiter",
+        content: fallbackText,
+        source: "text",
+        metadata: { error: true },
+      });
     }
   };
 
@@ -591,9 +712,26 @@ function TableOrderingContent() {
     },
     onBillPaid: () => {
       fetchSessionData();
+      setChatMessages([]);
+      if (typeof window !== "undefined") {
+        try {
+          sessionStorage.removeItem(getStorageKey());
+        } catch {}
+      }
     },
     onReconnected: () => {
       fetchSessionData();
+    },
+    onTranscriptionTurn: (turn) => {
+      appendChatMessage({
+        sender: turn.sender,
+        content: turn.text,
+        source: "voice",
+      });
+    },
+    onVoiceFailover: (reason) => {
+      setVoiceFailoverNotice(reason);
+      setActiveTab("chat");
     },
   });
 
@@ -715,137 +853,189 @@ function TableOrderingContent() {
         </div>
       </header>
 
-      {/* 3. Main Center Content: Clean Voice-First Orb */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 max-w-lg mx-auto w-full">
-        {/* LiveKit + OpenAI Realtime Indicator */}
-        {livekitVoice.isConnected && (
-          <div className="mb-3 px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-800/80 flex items-center gap-2 text-xs font-semibold text-emerald-400 backdrop-blur-md animate-in fade-in zoom-in duration-300">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>
-              {livekitVoice.isReconnecting
-                ? "Reconnecting Voice..."
-                : "LiveKit Voice • OpenAI Realtime"}
-            </span>
-          </div>
-        )}
-
-        {/* Animated Audio Orb */}
-        <AudioOrb
-          state={effectiveAgentState}
-          isMuted={livekitVoice.isConnected ? livekitVoice.isMuted : isMuted}
-          onToggleMic={handleVoiceToggle}
-          caption={effectiveCaption}
-        />
-
-        {/* Dynamic Disambiguation Dish Cards */}
-        {suggestedCards.length > 0 && (
-          <DisambiguationCarousel
-            title={carouselTitle}
-            items={suggestedCards}
-            onSelectItem={handleSelectSuggestedItem}
-            onClose={() => setSuggestedCards([])}
-          />
-        )}
-
-        {/* Dynamic Out of Stock Alert (e.g. Coke) */}
-        {outOfStockData && (
-          <OutOfStockAlert
-            requestedItem={outOfStockData.requestedItem}
-            alternatives={outOfStockData.alternatives}
-            onSelectAlternative={handleSelectAlternative}
-            onDismiss={() => setOutOfStockData(null)}
-          />
-        )}
-
-        {/* Confirmed Orders Live Status Pill */}
-        {allConfirmedItems.length > 0 && (
-          <div className="w-full mt-4 p-3.5 rounded-2xl bg-neutral-900/80 border border-neutral-800/90 backdrop-blur-md">
-            <div className="flex items-center justify-between text-xs mb-2">
-              <span className="font-bold text-neutral-200 flex items-center gap-1.5">
-                <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
-                Active Kitchen Orders ({allConfirmedItems.length})
-              </span>
-              <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Kitchen Live
-              </span>
-            </div>
-
-            <div className="space-y-1.5 max-h-32 overflow-y-auto no-scrollbar">
-              {allConfirmedItems.map((item: any, idx: number) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between text-xs py-1.5 px-2 rounded-lg bg-neutral-950/60"
-                >
-                  <div className="pr-2 truncate">
-                    <span className="text-neutral-300 font-medium truncate">
-                      {item.quantity}x {item.menuItem?.name || item.dishName} ({item.portionVariant?.variantName})
-                    </span>
-                    {item.customNotes && (
-                      <div className="text-[10px] text-amber-400/90 italic font-mono">
-                        Chef Note: "{item.customNotes}"
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                      item.status === "SERVING_NOW"
-                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                        : "bg-amber-500/10 text-amber-300 border border-amber-500/20"
-                    }`}
-                  >
-                    {item.status === "SERVING_NOW" ? "Serving Now" : item.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Keyboard Input Fallback Drawer */}
-        {showTextInput && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!textMessage.trim()) return;
-              if (livekitVoice.isConnected) {
-                void livekitVoice.sendTextMessage(textMessage);
-                setTextMessage("");
-                return;
-              }
-              const msg = textMessage;
-              setTextMessage("");
-              handleSendMessage(msg);
-            }}
-            className="w-full mt-4 flex gap-2"
+      {/* 2.5 Mode Switcher: Voice Orb vs Smart Chat */}
+      <div className="px-5 pt-3 pb-1 max-w-lg mx-auto w-full flex items-center justify-center">
+        <div className="bg-neutral-900/90 border border-neutral-800 p-1 rounded-2xl flex items-center gap-1 w-full shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => setActiveTab("voice")}
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              activeTab === "voice"
+                ? "bg-amber-500 text-black shadow-md shadow-amber-500/20"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
           >
-            <input
-              type="text"
-              value={textMessage}
-              onChange={(e) => setTextMessage(e.target.value)}
-              placeholder="e.g. 'Add 1 full Butter Chicken', 'What rice options?'"
-              className="flex-1 bg-neutral-900 border border-neutral-800 rounded-2xl px-4 py-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-amber-500 transition"
+            <Mic className="w-3.5 h-3.5" />
+            <span>Voice Waiter</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("chat")}
+            className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer relative ${
+              activeTab === "chat"
+                ? "bg-amber-500 text-black shadow-md shadow-amber-500/20"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Smart Chat</span>
+            {chatMessages.length > 0 && activeTab !== "chat" && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Main Content: Voice-First Orb OR Dedicated Smart Chat */}
+      {activeTab === "chat" ? (
+        <main className="flex-1 flex flex-col items-center justify-start px-2 max-w-lg mx-auto w-full">
+          <TableChatView
+            tableNumber={tableNumber}
+            messages={chatMessages}
+            isThinking={isChatThinking}
+            onSendMessage={handleSendMessage}
+            onSelectDish={handleSelectSuggestedItem}
+            onOpenBill={handleOpenBill}
+            onSwitchToVoice={() => {
+              setActiveTab("voice");
+              void livekitVoice.startSession();
+            }}
+            voiceFailoverNotice={voiceFailoverNotice}
+            onClearFailoverNotice={() => setVoiceFailoverNotice(null)}
+          />
+        </main>
+      ) : (
+        <main className="flex-1 flex flex-col items-center justify-center px-4 max-w-lg mx-auto w-full">
+          {/* LiveKit + OpenAI Realtime Indicator */}
+          {livekitVoice.isConnected && (
+            <div className="mb-3 px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-800/80 flex items-center gap-2 text-xs font-semibold text-emerald-400 backdrop-blur-md animate-in fade-in zoom-in duration-300">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>
+                {livekitVoice.isReconnecting
+                  ? "Reconnecting Voice..."
+                  : "LiveKit Voice • OpenAI Realtime"}
+              </span>
+            </div>
+          )}
+
+          {/* Animated Audio Orb */}
+          <AudioOrb
+            state={effectiveAgentState}
+            isMuted={livekitVoice.isConnected ? livekitVoice.isMuted : isMuted}
+            onToggleMic={handleVoiceToggle}
+            caption={effectiveCaption}
+          />
+
+          {/* Dynamic Disambiguation Dish Cards */}
+          {suggestedCards.length > 0 && (
+            <DisambiguationCarousel
+              title={carouselTitle}
+              items={suggestedCards}
+              onSelectItem={handleSelectSuggestedItem}
+              onClose={() => setSuggestedCards([])}
             />
-            <button
-              type="submit"
-              className="p-3 bg-amber-500 hover:bg-amber-600 rounded-2xl text-black font-bold flex items-center justify-center transition cursor-pointer"
+          )}
+
+          {/* Dynamic Out of Stock Alert (e.g. Coke) */}
+          {outOfStockData && (
+            <OutOfStockAlert
+              requestedItem={outOfStockData.requestedItem}
+              alternatives={outOfStockData.alternatives}
+              onSelectAlternative={handleSelectAlternative}
+              onDismiss={() => setOutOfStockData(null)}
+            />
+          )}
+
+          {/* Confirmed Orders Live Status Pill */}
+          {allConfirmedItems.length > 0 && (
+            <div className="w-full mt-4 p-3.5 rounded-2xl bg-neutral-900/80 border border-neutral-800/90 backdrop-blur-md">
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="font-bold text-neutral-200 flex items-center gap-1.5">
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+                  Active Kitchen Orders ({allConfirmedItems.length})
+                </span>
+                <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Kitchen Live
+                </span>
+              </div>
+
+              <div className="space-y-1.5 max-h-32 overflow-y-auto no-scrollbar">
+                {allConfirmedItems.map((item: any, idx: number) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between text-xs py-1.5 px-2 rounded-lg bg-neutral-950/60"
+                  >
+                    <div className="pr-2 truncate">
+                      <span className="text-neutral-300 font-medium truncate">
+                        {item.quantity}x {item.menuItem?.name || item.dishName} ({item.portionVariant?.variantName})
+                      </span>
+                      {item.customNotes && (
+                        <div className="text-[10px] text-amber-400/90 italic font-mono">
+                          Chef Note: "{item.customNotes}"
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                        item.status === "SERVING_NOW"
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                          : "bg-amber-500/10 text-amber-300 border border-amber-500/20"
+                      }`}
+                    >
+                      {item.status === "SERVING_NOW" ? "Serving Now" : item.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Keyboard Input Fallback Drawer */}
+          {showTextInput && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!textMessage.trim()) return;
+                if (livekitVoice.isConnected) {
+                  void livekitVoice.sendTextMessage(textMessage);
+                  setTextMessage("");
+                  return;
+                }
+                const msg = textMessage;
+                setTextMessage("");
+                handleSendMessage(msg);
+              }}
+              className="w-full mt-4 flex gap-2"
             >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
-        )}
-      </main>
+              <input
+                type="text"
+                value={textMessage}
+                onChange={(e) => setTextMessage(e.target.value)}
+                placeholder="e.g. 'Add 1 full Butter Chicken', 'What rice options?'"
+                className="flex-1 bg-neutral-900 border border-neutral-800 rounded-2xl px-4 py-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-amber-500 transition"
+              />
+              <button
+                type="submit"
+                className="p-3 bg-amber-500 hover:bg-amber-600 rounded-2xl text-black font-bold flex items-center justify-center transition cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          )}
+        </main>
+      )}
 
       {/* 4. Bottom Sticky Action Bar */}
       <footer className="p-4 border-t border-neutral-800/80 bg-neutral-950/80 backdrop-blur-xl sticky bottom-0 z-30">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
-          {/* Toggle Text Keyboard */}
+          {/* Switch Mode Button */}
           <button
-            onClick={() => setShowTextInput(!showTextInput)}
+            onClick={() => setActiveTab(activeTab === "voice" ? "chat" : "voice")}
             className="p-3 rounded-2xl bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-white transition cursor-pointer"
-            title="Toggle text input"
+            title={activeTab === "voice" ? "Switch to Smart Chat" : "Switch to Voice Waiter"}
           >
-            <Keyboard className="w-5 h-5" />
+            {activeTab === "voice" ? <MessageSquare className="w-5 h-5 text-amber-400" /> : <Mic className="w-5 h-5 text-amber-400" />}
           </button>
 
           {/* View Order Cart Button */}

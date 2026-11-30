@@ -77,3 +77,21 @@ export interface BillDTO {
   upiIntentUri: string;
   createdAt: string;
 }
+
+export interface ChatMessageDTO {
+  id: string;
+  sender: "user" | "waiter";
+  content: string;
+  source: "voice" | "text";
+  metadata?: {
+    actionTaken?: string;
+    cards?: MenuItemDTO[];
+    outOfStock?: {
+      requestedItem: string;
+      alternatives: MenuItemDTO[];
+    };
+    orderSummary?: string;
+    error?: boolean;
+  } | null;
+  createdAt: string;
+}

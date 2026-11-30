@@ -36,6 +36,8 @@ export interface UseLiveKitVoiceAgentOptions {
   }) => void;
   onBillPaid: () => void;
   onReconnected?: () => void;
+  onTranscriptionTurn?: (turn: { sender: "user" | "waiter"; text: string }) => void;
+  onVoiceFailover?: (reason: string) => void;
 }
 
 export function useLiveKitVoiceAgent({
@@ -50,6 +52,8 @@ export function useLiveKitVoiceAgent({
   onItemServingNow,
   onBillPaid,
   onReconnected,
+  onTranscriptionTurn,
+  onVoiceFailover,
 }: UseLiveKitVoiceAgentOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
@@ -74,6 +78,8 @@ export function useLiveKitVoiceAgent({
     onItemServingNow,
     onBillPaid,
     onReconnected,
+    onTranscriptionTurn,
+    onVoiceFailover,
   });
 
   useEffect(() => {
@@ -87,6 +93,8 @@ export function useLiveKitVoiceAgent({
       onItemServingNow,
       onBillPaid,
       onReconnected,
+      onTranscriptionTurn,
+      onVoiceFailover,
     };
   }, [
     onCartUpdate,
@@ -98,6 +106,8 @@ export function useLiveKitVoiceAgent({
     onItemServingNow,
     onBillPaid,
     onReconnected,
+    onTranscriptionTurn,
+    onVoiceFailover,
   ]);
 
   // Keep remote agent audio output mute state synced with header toggle
@@ -186,9 +196,22 @@ export function useLiveKitVoiceAgent({
         case "TOOL_EXECUTION_FAILED":
           setErrorMessage(event.error);
           setLiveCaption(`Voice error: ${event.error}`);
+          if (
+            /rate.*limit|quota|credit|insufficient|balance|429/i.test(event.error) ||
+            event.toolName === "realtime_model"
+          ) {
+            cb.onVoiceFailover?.(
+              `Voice paused due to real-time rate limit: ${event.error}. You can continue ordering here via text chat!`
+            );
+          }
           break;
         case "SESSION_IDLE_CLOSED":
           setLiveCaption(event.message);
+          if (event.reason === "realtime_error" || /rate|quota|credit|closed/i.test(event.message)) {
+            cb.onVoiceFailover?.(
+              event.message || "Voice session ended. You can continue seamlessly in chat."
+            );
+          }
           void cleanup();
           break;
         default:
@@ -292,7 +315,8 @@ export function useLiveKitVoiceAgent({
         try {
           const isUserTranscript = Boolean(reader.info.attributes?.["lk.transcribed_track_id"]);
           const isLocalIdentity = participantInfo.identity === room.localParticipant.identity;
-          const prefix = isUserTranscript || isLocalIdentity ? "You" : "Waiter";
+          const sender: "user" | "waiter" = isUserTranscript || isLocalIdentity ? "user" : "waiter";
+          const prefix = sender === "user" ? "You" : "Waiter";
           let buffer = "";
           for await (const chunk of reader) {
             buffer += chunk;
@@ -300,6 +324,13 @@ export function useLiveKitVoiceAgent({
             if (clean) {
               setLiveCaption(`${prefix}: ${clean}`);
             }
+          }
+          const finalTurn = buffer.trim();
+          if (finalTurn) {
+            callbacksRef.current.onTranscriptionTurn?.({
+              sender,
+              text: finalTurn,
+            });
           }
         } catch (err) {
           console.warn("[LiveKit Transcription Stream Error]:", err);
@@ -358,6 +389,9 @@ export function useLiveKitVoiceAgent({
             setErrorMessage("Voice worker did not join the room. Check agent_worker logs.");
             setLiveCaption(
               "Waiter did not join yet. Check Docker agent_worker logs or OpenAI billing."
+            );
+            callbacksRef.current.onVoiceFailover?.(
+              "Voice waiter did not join yet. Switched to instant Text Waiter!"
             );
           }
         }, 10000);

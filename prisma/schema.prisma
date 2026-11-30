@@ -54,6 +54,7 @@ model Session {
   cartItems           CartItem[]
   orders              Order[]
   bills               Bill[]
+  chatMessages        ChatMessage[]
   createdAt           DateTime   @default(now())
   closedAt            DateTime?
 }
@@ -165,4 +166,17 @@ model Bill {
   invoiceSnapshot  String       // JSON string snapshot of order and tax items
   paidAt           DateTime?
   createdAt        DateTime     @default(now())
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sender    String   // "user" | "waiter"
+  content   String
+  source    String   @default("voice") // "voice" | "text"
+  metadata  String?  // JSON string e.g. suggested cards, tool summary
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
 }
