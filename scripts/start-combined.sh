@@ -10,15 +10,18 @@ set -e
 echo "Syncing database schema..."
 npx prisma db push --skip-generate --accept-data-loss
 
+# Split the free plan's 512MB between both processes via V8 heap caps, so a
+# leak/spike in one doesn't take down the whole container with an OOM kill.
+
 (
   while true; do
-    node dist-agent/worker.mjs start || echo "[agent worker] exited with code $?, restarting in 3s..."
+    NODE_OPTIONS="--max-old-space-size=128" node dist-agent/worker.mjs start || echo "[agent worker] exited with code $?, restarting in 3s..."
     sleep 3
   done
 ) &
 WORKER_LOOP_PID=$!
 
-npm start &
+NODE_OPTIONS="--max-old-space-size=256" npm start &
 WEB_PID=$!
 
 trap 'kill -TERM "$WORKER_LOOP_PID" "$WEB_PID" 2>/dev/null' TERM INT

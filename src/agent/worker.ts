@@ -532,6 +532,11 @@ if (entryArg && entryArg === selfPath) {
       // Render's free plan hibernates and cold-starts slowly; the @livekit/agents
       // default of 10s is too tight and kills the job process mid-boot.
       initializeProcessTimeout: 60_000,
+      // Default is min(availableParallelism(), 4) pre-forked idle processes, each
+      // loading the full rtc-node + OpenAI plugin stack. availableParallelism()
+      // reflects the host's real core count, not Render's 512MB free-plan limit,
+      // so that default alone was enough to OOM the container. Fork on demand.
+      numIdleProcesses: 0,
     })
   );
 }
