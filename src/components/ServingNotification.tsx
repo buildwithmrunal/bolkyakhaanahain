@@ -11,40 +11,48 @@ interface ServingNotificationProps {
     message?: string;
   } | null;
   onDismiss: () => void;
+  contained?: boolean;
 }
 
-export function ServingNotification({ notification, onDismiss }: ServingNotificationProps) {
+export function ServingNotification({
+  notification,
+  onDismiss,
+  contained = false,
+}: ServingNotificationProps) {
   if (!notification) return null;
+
+  const posClass = contained ? "absolute" : "fixed";
 
   return (
     <AnimatePresence>
       <motion.div
-        initial={{ opacity: 0, y: -40 }}
+        initial={{ opacity: 0, y: -30 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -40 }}
-        className="fixed top-4 left-4 right-4 max-w-md mx-auto z-50 p-4 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white shadow-2xl flex items-center justify-between border border-emerald-400/30 backdrop-blur-md"
+        exit={{ opacity: 0, y: -30 }}
+        className={`${posClass} top-3 left-3 right-3 max-w-md mx-auto z-50 p-3.5 rounded-2xl bg-neutral-950/95 text-white shadow-2xl flex items-center justify-between border border-emerald-400/40 backdrop-blur-xl`}
       >
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center text-white">
-            <Utensils className="w-5 h-5 animate-bounce" />
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+            <Utensils className="w-4 h-4 animate-bounce" />
           </div>
           <div>
-            <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-emerald-100">
+            <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
               <Bell className="w-3 h-3" />
-              <span>Waiter is Serving Now</span>
+              <span>Waiter Serving Now</span>
             </div>
-            <h4 className="text-sm font-extrabold text-white">
-              {notification.dishName} {notification.variantName ? `(${notification.variantName})` : ""}
+            <h4 className="text-xs font-medium text-white">
+              {notification.dishName}{" "}
+              {notification.variantName ? `(${notification.variantName})` : ""}
             </h4>
-            <p className="text-[11px] text-emerald-100 mt-0.5">
-              {notification.message || "Freshly prepared from our kitchen. Enjoy your meal!"}
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              {notification.message || "Freshly prepared from our kitchen."}
             </p>
           </div>
         </div>
 
         <button
           onClick={onDismiss}
-          className="p-1 rounded-full text-white/80 hover:text-white hover:bg-white/20 transition"
+          className="p-1 rounded-full text-neutral-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
