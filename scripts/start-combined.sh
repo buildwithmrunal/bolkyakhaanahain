@@ -1,20 +1,29 @@
 #!/bin/bash
 # Runs the Next.js web server and the LiveKit agent worker as sibling processes
 # inside one container, so a single free Render web service can host both.
+#
+# The web server is the only process that determines container health: if the
+# voice agent worker crashes (cold-start timeout, OpenAI error, OOM, etc.) it
+# restarts itself in a loop instead of taking the whole site down with it.
 set -e
 
 echo "Syncing database schema..."
 npx prisma db push --skip-generate --accept-data-loss
 
-node dist-agent/worker.mjs start &
-WORKER_PID=$!
+(
+  while true; do
+    node dist-agent/worker.mjs start || echo "[agent worker] exited with code $?, restarting in 3s..."
+    sleep 3
+  done
+) &
+WORKER_LOOP_PID=$!
 
 npm start &
 WEB_PID=$!
 
-trap 'kill -TERM "$WORKER_PID" "$WEB_PID" 2>/dev/null' TERM INT
+trap 'kill -TERM "$WORKER_LOOP_PID" "$WEB_PID" 2>/dev/null' TERM INT
 
-wait -n "$WORKER_PID" "$WEB_PID"
+wait "$WEB_PID"
 EXIT_CODE=$?
-kill "$WORKER_PID" "$WEB_PID" 2>/dev/null
+kill "$WORKER_LOOP_PID" 2>/dev/null
 exit "$EXIT_CODE"
