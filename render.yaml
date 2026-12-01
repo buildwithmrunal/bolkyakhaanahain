@@ -3,7 +3,7 @@ services:
     name: bolkyakhaanahain
     runtime: docker
     dockerfilePath: ./Dockerfile.render
-    plan: free
+    plan: standard
     healthCheckPath: /
     envVars:
       - key: NODE_ENV

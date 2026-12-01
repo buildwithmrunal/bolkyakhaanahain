@@ -529,19 +529,21 @@ if (entryArg && entryArg === selfPath) {
     new ServerOptions({
       agent: fileURLToPath(import.meta.url),
       agentName: AGENT_NAME,
-      // Render's free plan hibernates and cold-starts slowly; the @livekit/agents
-      // default of 10s is too tight and kills the job process mid-boot.
+      // The Standard plan doesn't hibernate, but a freshly forked job process still
+      // has to load the full rtc-node + OpenAI plugin stack before it's ready; keep
+      // the relaxed timeout so that boot isn't racing the @livekit/agents default of 10s.
       initializeProcessTimeout: 60_000,
       // Default is min(availableParallelism(), 4) pre-forked idle processes, each
       // loading the full rtc-node + OpenAI plugin stack. availableParallelism()
-      // reflects the host's real core count, not Render's 512MB free-plan limit,
-      // so that default alone was enough to OOM the container. Fork on demand.
+      // reflects the host's real core count, not Render's 1 vCPU Standard-plan
+      // allotment, so that default can still over-fork relative to what's actually
+      // available. Fork on demand instead.
       numIdleProcesses: 0,
       // A job process's native WebRTC/audio memory isn't bounded by --max-old-space-size.
       // Have the framework SIGKILL just that one process before it grows enough to drag
-      // the whole 512MB container down with it (which also kills the web server).
-      jobMemoryWarnMB: 200,
-      jobMemoryLimitMB: 300,
+      // the whole 2048MB container down with it (which also kills the web server).
+      jobMemoryWarnMB: 600,
+      jobMemoryLimitMB: 900,
     })
   );
 }

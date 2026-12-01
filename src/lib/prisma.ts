@@ -8,9 +8,10 @@ function withConnectionLimit(url: string | undefined): string | undefined {
   if (!url) return url;
   const separator = url.includes("?") ? "&" : "?";
   // Prisma's default pool size scales with the host's reported CPU count, which on
-  // Render's free plan is the physical host's core count, not the 0.1 CPU it's actually
-  // billed for. Each pooled connection adds client-side buffer overhead on a 512MB box.
-  return `${url}${separator}connection_limit=3`;
+  // Render is the physical host's core count, not the 1 vCPU the Standard plan is
+  // actually billed for. Each pooled connection adds client-side buffer overhead,
+  // so keep the cap modest even with the Standard plan's larger 2048MB budget.
+  return `${url}${separator}connection_limit=5`;
 }
 
 export const prisma =
