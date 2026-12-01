@@ -529,6 +529,9 @@ if (entryArg && entryArg === selfPath) {
     new ServerOptions({
       agent: fileURLToPath(import.meta.url),
       agentName: AGENT_NAME,
+      // Render's free plan hibernates and cold-starts slowly; the @livekit/agents
+      // default of 10s is too tight and kills the job process mid-boot.
+      initializeProcessTimeout: 60_000,
     })
   );
 }
