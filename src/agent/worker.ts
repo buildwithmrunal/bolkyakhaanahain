@@ -537,6 +537,11 @@ if (entryArg && entryArg === selfPath) {
       // reflects the host's real core count, not Render's 512MB free-plan limit,
       // so that default alone was enough to OOM the container. Fork on demand.
       numIdleProcesses: 0,
+      // A job process's native WebRTC/audio memory isn't bounded by --max-old-space-size.
+      // Have the framework SIGKILL just that one process before it grows enough to drag
+      // the whole 512MB container down with it (which also kills the web server).
+      jobMemoryWarnMB: 200,
+      jobMemoryLimitMB: 300,
     })
   );
 }
